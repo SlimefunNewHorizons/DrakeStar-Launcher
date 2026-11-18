@@ -6,6 +6,8 @@ export type Target = { kind: 'menu' } | { kind: 'server'; address: string } | { 
 export interface Instance {
   id: string; name: string; mc: string; loader: 'vanilla' | 'fabric'; target: Target;
   performance: boolean; fused: boolean; xmx_mb: number; extra_jvm: string[]; note: string;
+  /** Servidor local con el DrakesPurpur modificado y los mods Rust de la carpeta rust-mods/. */
+  rust_mods?: boolean;
 }
 
 export interface Settings {

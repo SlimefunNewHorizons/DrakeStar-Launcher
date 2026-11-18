@@ -414,6 +414,7 @@ fn open_folder(app: AppHandle, st: State<'_, AppState>, kind: String, id: Option
         ("instance", Some(id)) if safe_id(&id) => st.dirs.instance(&id),
         ("logs", _) => support::log_dir(&st.dirs),
         ("support", _) => st.dirs.root().join("support"),
+        ("rust-mods", _) => st.dirs.rust_mods(),
         _ => st.dirs.root().to_path_buf(),
     };
     std::fs::create_dir_all(&path).map_err(s)?;

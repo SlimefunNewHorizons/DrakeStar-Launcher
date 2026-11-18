@@ -45,7 +45,7 @@ export const api = {
   gameKill: () => call<void>('game_kill'),
   logs: (source: 'launcher' | 'game', instance: string | null, maxLines = 400) => call<string[]>('logs_read', { source, instance, maxLines }),
   report: (instance: string | null, send: boolean) => call<ReportInfo>('support_report', { instance, send }),
-  openFolder: (kind: 'instance' | 'logs' | 'support' | 'data', id?: string) => call<void>('open_folder', { kind, id }),
+  openFolder: (kind: 'instance' | 'logs' | 'support' | 'data' | 'rust-mods', id?: string) => call<void>('open_folder', { kind, id }),
   openUrl: (url: string) => call<void>('open_url', { url }),
 };
 
@@ -54,6 +54,8 @@ export interface UpdateInfo { version: string; notes: string | null; install: ()
 const query = typeof location !== 'undefined' ? location.search : '';
 export async function checkUpdate(): Promise<UpdateInfo | null> {
   if (!inTauri) return query.includes('update') ? { version: '0.7.0', notes: null, install: async () => {} } : null;
+  // Build de pruebas de mods Rust: no se actualiza a la release oficial (perdería los cambios).
+  if (inTauri) return null;
   const { check } = await import('@tauri-apps/plugin-updater');
   const u = await check();
   if (!u) return null;

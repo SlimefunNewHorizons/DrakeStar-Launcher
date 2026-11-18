@@ -32,6 +32,7 @@ const es: Record<string, string> = {
   'f.target': 'Al darle a JUGAR', 'f.t_menu': 'Abrir el menú', 'f.t_server': 'Entrar a un servidor', 'f.t_world': 'Abrir un mundo',
   'f.address': 'Dirección del servidor', 'f.world': 'Nombre del mundo', 'f.perf': 'Mods de rendimiento', 'f.perf_hint': 'Sodium, Lithium, FerriteCore, ImmediatelyFast y Entity Culling: más FPS.',
   'f.fused': 'DrakeStar Fused (alfa)', 'f.fused_hint': 'Experimental: prepara Slimefun y plugins dentro de tu mundo en solitario/LAN, de Minecraft 1.20 a 26.2. Aún no ejecuta plugins.',
+  'f.rust_mods': 'Mods en Rust (prueba)', 'f.rust_mods_hint': 'El servidor local usa el DrakesPurpur modificado y carga los mods (.dll/.so) de la carpeta rust-mods. Solo Minecraft 26.x.', 'f.rust_mods_folder': 'Abrir carpeta rust-mods',
   'f.fabric_only': 'Solo con Fabric.', 'f.ram': 'Memoria (RAM)', 'f.jvm': 'Argumentos de Java', 'f.note': 'Nota', 'f.new_title': 'Nueva instancia', 'f.edit_title': 'Editar instancia',
 
   'set.title': 'Ajustes', 'set.updates': 'Actualizaciones', 'set.version': 'Versión {v}', 'set.check': 'Buscar actualizaciones', 'set.checking': 'Buscando…',
@@ -88,6 +89,7 @@ const en: Record<string, string> = {
   'f.target': 'When you press PLAY', 'f.t_menu': 'Open the menu', 'f.t_server': 'Join a server', 'f.t_world': 'Open a world',
   'f.address': 'Server address', 'f.world': 'World name', 'f.perf': 'Performance mods', 'f.perf_hint': 'Sodium, Lithium, FerriteCore, ImmediatelyFast and Entity Culling: more FPS.',
   'f.fused': 'DrakeStar Fused (alpha)', 'f.fused_hint': 'Experimental: prepares Slimefun and plugins inside your single-player/LAN world, Minecraft 1.20 to 26.2. It does not run plugins yet.',
+  'f.rust_mods': 'Rust mods (test)', 'f.rust_mods_hint': 'The local server uses the modified DrakesPurpur and loads the mods (.dll/.so) from the rust-mods folder. Minecraft 26.x only.', 'f.rust_mods_folder': 'Open rust-mods folder',
   'f.fabric_only': 'Fabric only.', 'f.ram': 'Memory (RAM)', 'f.jvm': 'Java arguments', 'f.note': 'Note', 'f.new_title': 'New instance', 'f.edit_title': 'Edit instance',
 
   'set.title': 'Settings', 'set.updates': 'Updates', 'set.version': 'Version {v}', 'set.check': 'Check for updates', 'set.checking': 'Checking…',

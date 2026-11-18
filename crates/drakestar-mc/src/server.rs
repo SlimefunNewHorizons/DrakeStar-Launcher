@@ -111,6 +111,56 @@ pub fn ensure_drakespurpur(d: &Dirs, inst_id: &str, sink: &dyn ProgressSink) -> 
     Ok(jar)
 }
 
+/// Nombre del DrakesPurpur modificado (con el cargador de mods Rust) dentro de `rust-mods/`.
+pub const RUST_SERVER_JAR: &str = "drakespurpur-rust-mods.jar";
+
+fn is_rust_lib(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with(".dll") || n.ends_with(".so") || n.ends_with(".dylib")
+}
+
+/// Copia el DrakesPurpur modificado de `rust-mods/` a la carpeta del servidor (en cada arranque, por si se actualizó).
+pub fn ensure_rust_server(d: &Dirs, inst_id: &str) -> McResult<PathBuf> {
+    let src = d.rust_mods().join(RUST_SERVER_JAR);
+    if !src.is_file() {
+        return Err(McError::NotFound(format!("el servidor con mods Rust: copia el DrakesPurpur modificado en {}", src.display())));
+    }
+    let sdir = dir(d, inst_id);
+    std::fs::create_dir_all(&sdir)?;
+    let jar = sdir.join(RUST_SERVER_JAR);
+    std::fs::copy(&src, &jar)?;
+    Ok(jar)
+}
+
+/// Deja en `server/mods/` exactamente los mods Rust de `rust-mods/`. Devuelve sus nombres, ordenados.
+/// Solo toca bibliotecas (.dll/.so/.dylib): otros archivos de `mods/` se respetan.
+pub fn stage_rust_mods(d: &Dirs, inst_id: &str) -> McResult<Vec<String>> {
+    let src = d.rust_mods();
+    let dst = dir(d, inst_id).join("mods");
+    std::fs::create_dir_all(&src)?;
+    std::fs::create_dir_all(&dst)?;
+    let names = |p: &std::path::Path| -> McResult<Vec<String>> {
+        let mut v: Vec<String> = std::fs::read_dir(p)?
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| is_rust_lib(n))
+            .collect();
+        v.sort();
+        Ok(v)
+    };
+    let wanted = names(&src)?;
+    for old in names(&dst)? {
+        if !wanted.contains(&old) {
+            std::fs::remove_file(dst.join(&old))?;
+        }
+    }
+    for n in &wanted {
+        std::fs::copy(src.join(n), dst.join(n))?;
+    }
+    Ok(wanted)
+}
+
 fn md5_hex(b: &[u8]) -> String {
     Md5::digest(b).iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -197,6 +247,46 @@ mod tests {
         assert!(p.contains("view-distance=16") && p.contains("online-mode=false") && p.contains("server-port=25599") && p.contains("server-ip=127.0.0.1"));
         assert_eq!(std::fs::read_to_string(dir(&d, "x").join("eula.txt")).unwrap(), "eula=true\n");
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    fn tmp_dirs(tag: &str) -> Dirs {
+        let t = std::env::temp_dir().join(format!("dsmc-rust-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        Dirs::new(&t)
+    }
+
+    #[test]
+    fn rust_server_jar_comes_from_rust_mods_folder() {
+        let d = tmp_dirs("jar");
+        let err = ensure_rust_server(&d, "x").unwrap_err().to_string();
+        assert!(err.contains("rust-mods"), "{err}");
+        std::fs::create_dir_all(d.rust_mods()).unwrap();
+        std::fs::write(d.rust_mods().join(RUST_SERVER_JAR), b"jar-v1").unwrap();
+        let jar = ensure_rust_server(&d, "x").unwrap();
+        assert_eq!(jar, dir(&d, "x").join(RUST_SERVER_JAR));
+        assert_eq!(std::fs::read(&jar).unwrap(), b"jar-v1");
+        std::fs::write(d.rust_mods().join(RUST_SERVER_JAR), b"jar-v2").unwrap();
+        assert_eq!(std::fs::read(ensure_rust_server(&d, "x").unwrap()).unwrap(), b"jar-v2");
+        let _ = std::fs::remove_dir_all(d.root());
+    }
+
+    #[test]
+    fn stage_rust_mods_copies_libraries_and_drops_removed_ones() {
+        let d = tmp_dirs("mods");
+        std::fs::create_dir_all(d.rust_mods()).unwrap();
+        for f in ["create_rs.dll", "otro.so", "leeme.txt", RUST_SERVER_JAR] {
+            std::fs::write(d.rust_mods().join(f), f.as_bytes()).unwrap();
+        }
+        assert_eq!(stage_rust_mods(&d, "x").unwrap(), vec!["create_rs.dll", "otro.so"]);
+        let mods = dir(&d, "x").join("mods");
+        assert!(mods.join("create_rs.dll").is_file() && mods.join("otro.so").is_file());
+        assert!(!mods.join("leeme.txt").exists());
+        std::fs::write(mods.join("config.txt"), b"del usuario").unwrap();
+        std::fs::remove_file(d.rust_mods().join("otro.so")).unwrap();
+        assert_eq!(stage_rust_mods(&d, "x").unwrap(), vec!["create_rs.dll"]);
+        assert!(!mods.join("otro.so").exists());
+        assert!(mods.join("config.txt").is_file());
+        let _ = std::fs::remove_dir_all(d.root());
     }
 
     #[test]

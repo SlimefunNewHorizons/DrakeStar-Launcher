@@ -109,9 +109,22 @@ pub fn prepare(d: &Dirs, inst: &Instance, account_id: &str, client_id: &str, sin
         let port = server::free_port(*port);
         // 26.x: el monolito DrakesPurpur (ya trae Slimefun y las suites); antes de 26: Purpur + Slimefun
         let monolith = server::is_monolith(&inst.mc);
-        let jar = if monolith { server::ensure_drakespurpur(d, &inst.id, sink)? } else { server::ensure_purpur(d, &inst.id, &inst.mc, sink)? };
+        // mods Rust: el DrakesPurpur modificado de rust-mods/ en vez de la release oficial
+        let jar = if inst.rust_mods {
+            server::ensure_rust_server(d, &inst.id)?
+        } else if monolith {
+            server::ensure_drakespurpur(d, &inst.id, sink)?
+        } else {
+            server::ensure_purpur(d, &inst.id, &inst.mc, sink)?
+        };
         let sjava = java::ensure(d, server::java_major(&inst.mc), sink)?;
         server::configure(d, &inst.id, port, *lan)?;
+        if inst.rust_mods {
+            sink.stage("server", "Copiando los mods Rust al servidor local");
+            if server::stage_rust_mods(d, &inst.id)?.is_empty() {
+                warnings.push(format!("No hay mods Rust en {}: el servidor local arranca sin mods.", d.rust_mods().display()));
+            }
+        }
         match if monolith { Ok(Some(std::path::PathBuf::new())) } else { mods::ensure_slimefun(&server::dir(d, &inst.id).join("plugins"), &inst.mc) } {
             Ok(Some(_)) => {}
             Ok(None) => warnings.push(format!("Slimefun aun no tiene build para Minecraft {}: el servidor local abre sin Slimefun.", inst.mc)),
