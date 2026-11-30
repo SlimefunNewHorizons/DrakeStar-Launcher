@@ -71,6 +71,9 @@ impl Instance {
         if self.rust_mods && !(matches!(self.target, Target::Local { .. }) && crate::server::is_monolith(&self.mc)) {
             return Err(McError::Invalid("los mods Rust necesitan servidor local y Minecraft 26.x".into()));
         }
+        if self.rust_mods && self.loader != Loader::Fabric {
+            return Err(McError::Invalid("los mods Rust necesitan Fabric en el cliente (Drakes Rust Loader)".into()));
+        }
         if self.xmx_mb < 1024 || self.xmx_mb > 65536 {
             return Err(McError::Invalid("la memoria debe estar entre 1024 y 65536 MB".into()));
         }
@@ -130,7 +133,7 @@ pub fn presets() -> Vec<Instance> {
             fused: false,
             xmx_mb: 6144,
             extra_jvm: vec![],
-            note: "Prueba de mods en Rust: servidor local con el DrakesPurpur modificado y los mods de la carpeta rust-mods (create_rs). El server te envia el pack de texturas al entrar. Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
+            note: "Prueba de mods en Rust: servidor local con el DrakesPurpur modificado y cliente Fabric con el Drakes Rust Loader. Pon en la carpeta rust-mods el jar del server, drakes-rust-loader-*.jar y los mods (create_rs). Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
             rust_mods: true,
         },
     ]
@@ -228,6 +231,11 @@ mod tests {
         s.validate().unwrap();
         s.mc = "1.21.11".into();
         assert!(s.validate().is_err());
+        // El cliente necesita Fabric para el Drakes Rust Loader.
+        c.target = Target::Local { port: 25571, lan: false };
+        c.loader = Loader::Vanilla;
+        c.performance = false;
+        assert!(c.validate().is_err());
     }
 
     #[test]

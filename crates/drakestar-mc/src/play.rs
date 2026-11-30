@@ -77,6 +77,13 @@ pub fn prepare(d: &Dirs, inst: &Instance, account_id: &str, client_id: &str, sin
             }
             Err(e) => return Err(e),
         }
+        if inst.rust_mods {
+            // Mismo jar y mismos mods que el server local: si no coinciden, el handshake del server te rechaza.
+            let (_, loader) = server::stage_client_rust_mods(d, &game_dir)?;
+            if loader.is_empty() {
+                warnings.push(format!("Falta drakes-rust-loader-*.jar en {}: sin el Drakes Rust Loader el servidor te rechaza.", d.rust_mods().display()));
+            }
+        }
         if inst.performance && !offline {
             let ok = mods::ensure_performance(&mods_dir, &inst.mc, &|l| sink.log(l));
             if ok.len() < mods::PERFORMANCE_SET.len() {
