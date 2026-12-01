@@ -190,7 +190,7 @@ pub fn install(hz: &Hz) -> McResult<()> {
 
 fn map_404(err: McError, url: &str, hz: &Hz) -> McError {
     match err {
-        McError::Net(drakestar_net::NetError::Http(ref msg)) if msg.contains("404") => McError::NotFound(format!(
+        McError::Net(ref msg) if msg.contains("404") => McError::NotFound(format!(
             "Horizon upstream returned 404 for {url} (github.com/horizon-rust/horizon is unavailable). \
              Set DRAKESTAR_HORIZON_URL to a verified mirror or place {CLIENT_BIN} and {PREPARE_BIN} in {}.",
             hz.pkg().display()
@@ -206,7 +206,7 @@ pub fn install_from(hz: &Hz, url: &str) -> McResult<()> {
     std::fs::create_dir_all(&hz.shared)?;
     let tmp = hz.shared.join(name);
     let _ = std::fs::remove_file(&tmp); // si quedo uno a medias de un intento fallido
-    let _n = download_verified(url, &tmp, &sha, None, |_| {}).map_err(|e| map_404(e, url, hz))?;
+    let _n = download_verified(url, &tmp, &sha, None, |_| {}).map_err(|e| map_404(e.into(), url, hz))?;
 
     // se extrae a un lado y se sustituye solo si quedó completo: un intento
     // fallido no puede dejar el motor a medias
