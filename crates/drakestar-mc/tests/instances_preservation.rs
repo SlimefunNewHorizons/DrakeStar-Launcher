@@ -120,7 +120,7 @@ fn invalid_utf8_catalog_is_preserved() {
 fn absent_catalog_creates_valid_presets() {
     let f = Fixture::new();
     let entries = f.store().try_list().unwrap();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     for entry in &entries {
         entry.validate().unwrap();
     }
@@ -128,7 +128,7 @@ fn absent_catalog_creates_valid_presets() {
         serde_json::from_slice::<Vec<Instance>>(&fs::read(f.path()).unwrap())
             .unwrap()
             .len(),
-        3
+        4
     );
 }
 

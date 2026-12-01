@@ -72,6 +72,7 @@ const es: Record<string, string> = {
   'f.local_net': 'Servidor local', 'f.local_only': 'Solo este equipo', 'f.local_lan': 'Abrir a la red local (LAN)', 'f.local_only_hint': 'Escucha en 127.0.0.1: nadie más puede entrar.', 'f.local_lan_hint': 'Otros equipos de tu red entran con tu IP local y este puerto.', 'f.local_port': 'Puerto',
   'f.address': 'Dirección del servidor', 'f.world': 'Nombre del mundo', 'f.perf': 'Mods de rendimiento', 'f.perf_hint': 'Sodium, Lithium, FerriteCore, ImmediatelyFast y Entity Culling: más FPS.',
   'f.fused': 'DrakeStar Fused (alfa)', 'f.fused_hint': 'Experimental: prepara Slimefun y plugins dentro de tu mundo en solitario/LAN, de Minecraft 1.20 a 26.2. Aún no ejecuta plugins.',
+  'f.rust_mods': 'Mods en Rust (prueba)', 'f.rust_mods_hint': 'Servidor local con el DrakesPurpur modificado y cliente Fabric con el Drakes Rust Loader; los mods (.dll/.so) y el loader salen de la carpeta rust-mods. Solo Minecraft 26.x con Fabric.', 'f.rust_mods_folder': 'Abrir carpeta rust-mods',
   'f.fabric_only': 'Solo con Fabric.', 'f.ram': 'Memoria (RAM)', 'f.jvm': 'Argumentos de Java', 'f.note': 'Nota', 'f.new_title': 'Nueva instancia', 'f.edit_title': 'Editar instancia',
 
   'set.title': 'Ajustes', 'set.updates': 'Actualizaciones', 'set.version': 'Versión {v}', 'set.check': 'Buscar actualizaciones', 'set.checking': 'Buscando…',
@@ -168,6 +169,7 @@ const en: Record<string, string> = {
   'f.local_net': 'Local server', 'f.local_only': 'This computer only', 'f.local_lan': 'Open to local network (LAN)', 'f.local_only_hint': 'Listens on 127.0.0.1: nobody else can join.', 'f.local_lan_hint': 'Other computers on your network join with your local IP and this port.', 'f.local_port': 'Port',
   'f.address': 'Server address', 'f.world': 'World name', 'f.perf': 'Performance mods', 'f.perf_hint': 'Sodium, Lithium, FerriteCore, ImmediatelyFast and Entity Culling: more FPS.',
   'f.fused': 'DrakeStar Fused (alpha)', 'f.fused_hint': 'Experimental: prepares Slimefun and plugins inside your single-player/LAN world, Minecraft 1.20 to 26.2. It does not run plugins yet.',
+  'f.rust_mods': 'Rust mods (test)', 'f.rust_mods_hint': 'Local server with the modified DrakesPurpur and a Fabric client with the Drakes Rust Loader; the mods (.dll/.so) and the loader come from the rust-mods folder. Minecraft 26.x with Fabric only.', 'f.rust_mods_folder': 'Open rust-mods folder',
   'f.fabric_only': 'Fabric only.', 'f.ram': 'Memory (RAM)', 'f.jvm': 'Java arguments', 'f.note': 'Note', 'f.new_title': 'New instance', 'f.edit_title': 'Edit instance',
 
   'set.title': 'Settings', 'set.updates': 'Updates', 'set.version': 'Version {v}', 'set.check': 'Check for updates', 'set.checking': 'Checking…',

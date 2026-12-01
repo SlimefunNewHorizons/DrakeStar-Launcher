@@ -47,6 +47,9 @@ pub struct Instance {
     pub extra_jvm: Vec<String>,
     #[serde(default)]
     pub note: String,
+    /// Servidor local con el DrakesPurpur modificado y los mods Rust de `rust-mods/`. Solo 26.x.
+    #[serde(default)]
+    pub rust_mods: bool,
 }
 
 fn default_ram() -> u32 {
@@ -72,6 +75,12 @@ impl Instance {
         if matches!(self.target, Target::Local { .. }) && self.fused && !crate::server::is_monolith(&self.mc) {
             return Err(McError::Invalid("un servidor local solo admite Fused en 26.x (monolito embebido)".into()));
         }
+        if self.rust_mods && !(matches!(self.target, Target::Local { .. }) && crate::server::is_monolith(&self.mc)) {
+            return Err(McError::Invalid("los mods Rust necesitan servidor local y Minecraft 26.x".into()));
+        }
+        if self.rust_mods && self.loader != Loader::Fabric {
+            return Err(McError::Invalid("los mods Rust necesitan Fabric en el cliente (Drakes Rust Loader)".into()));
+        }
         if self.xmx_mb < 1024 || self.xmx_mb > 65536 {
             return Err(McError::Invalid("la memoria debe estar entre 1024 y 65536 MB".into()));
         }
@@ -94,6 +103,7 @@ pub fn presets() -> Vec<Instance> {
             xmx_mb: 4096,
             extra_jvm: vec![],
             note: "Entra directo al servidor oficial (Java y Bedrock comparten la IP).".into(),
+            rust_mods: false,
         },
         Instance {
             id: "slimefun-solo".into(),
@@ -107,6 +117,7 @@ pub fn presets() -> Vec<Instance> {
             xmx_mb: 3072,
             extra_jvm: vec![],
             note: "Servidor propio en tu equipo con el monolito DrakesPurpur embebido en el cliente con Fused (Slimefun y las suites, Java 25; pide ~6 GB de RAM libres): el launcher lo arranca y entras solo. Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
+            rust_mods: false,
         },
         Instance {
             id: "vanilla-latest".into(),
@@ -120,6 +131,21 @@ pub fn presets() -> Vec<Instance> {
             xmx_mb: 3072,
             extra_jvm: vec![],
             note: "Sin mods.".into(),
+            rust_mods: false,
+        },
+        Instance {
+            id: "create-rust".into(),
+            name: "Create en Rust (solitario)".into(),
+            mc: "26.2".into(),
+            loader_version: None,
+            loader: Loader::Fabric,
+            target: Target::Local { port: 25571, lan: false },
+            performance: true,
+            fused: false,
+            xmx_mb: 6144,
+            extra_jvm: vec![],
+            note: "Prueba de mods en Rust: servidor local con el DrakesPurpur modificado y cliente Fabric con el Drakes Rust Loader. Pon en la carpeta rust-mods el jar del server, drakes-rust-loader-*.jar y los mods (create_rs). Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
+            rust_mods: true,
         },
     ]
 }
@@ -224,16 +250,43 @@ mod tests {
     }
 
     #[test]
+    fn rust_mods_need_local_server_on_26() {
+        let mut c = presets().into_iter().find(|p| p.id == "create-rust").expect("preset create-rust");
+        assert!(c.rust_mods);
+        c.validate().unwrap();
+        c.target = Target::Menu;
+        assert!(c.validate().is_err());
+        let mut s = presets().remove(1);
+        s.rust_mods = true;
+        s.validate().unwrap();
+        s.mc = "1.21.11".into();
+        assert!(s.validate().is_err());
+        // El cliente necesita Fabric para el Drakes Rust Loader.
+        c.target = Target::Local { port: 25571, lan: false };
+        c.loader = Loader::Vanilla;
+        c.performance = false;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn instances_without_rust_mods_field_still_load() {
+        let mut v = serde_json::to_value(presets().remove(0)).unwrap();
+        v.as_object_mut().unwrap().remove("rust_mods");
+        let i: Instance = serde_json::from_value(v).unwrap();
+        assert!(!i.rust_mods);
+    }
+
+    #[test]
     fn store_roundtrip() {
         let d = Dirs::new(std::env::temp_dir().join(format!("dsmc-inst-{}", std::process::id())));
         let s = Instances::new(&d);
-        assert_eq!(s.list().len(), 3);
+        assert_eq!(s.list().len(), 4);
         let mut x = s.get("drakescraft").unwrap();
         x.xmx_mb = 6144;
         s.upsert(x).unwrap();
         assert_eq!(s.get("drakescraft").unwrap().xmx_mb, 6144);
         s.remove("vanilla-latest").unwrap();
-        assert_eq!(s.list().len(), 2);
+        assert_eq!(s.list().len(), 3);
         let _ = std::fs::remove_dir_all(d.root());
     }
 }

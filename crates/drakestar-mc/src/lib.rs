@@ -82,6 +82,10 @@ impl Dirs {
     pub fn instance(&self, id: &str) -> PathBuf {
         self.instances().join(id)
     }
+    /// Mods Rust (.dll/.so/.dylib) y el DrakesPurpur modificado que los carga.
+    pub fn rust_mods(&self) -> PathBuf {
+        self.root.join("rust-mods")
+    }
 }
 
 /// Sistema operativo en el vocabulario de Mojang (`windows`, `linux`, `osx`).

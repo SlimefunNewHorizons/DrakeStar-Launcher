@@ -80,6 +80,13 @@ pub fn prepare(d: &Dirs, inst: &Instance, account_id: &str, client_id: &str, sin
             }
             Err(e) => return Err(e),
         }
+        if inst.rust_mods {
+            // Mismo jar y mismos mods que el server local: si no coinciden, el handshake del server te rechaza.
+            let (_, loader) = server::stage_client_rust_mods(d, &game_dir)?;
+            if loader.is_empty() {
+                warnings.push(format!("Falta drakes-rust-loader-*.jar en {}: sin el Drakes Rust Loader el servidor te rechaza.", d.rust_mods().display()));
+            }
+        }
         if inst.performance && !offline {
             let ok = mods::ensure_performance(&mods_dir, &inst.mc, &|l| sink.log(l));
             if ok.len() < mods::PERFORMANCE_SET.len() {
@@ -112,10 +119,24 @@ pub fn prepare(d: &Dirs, inst: &Instance, account_id: &str, client_id: &str, sin
         let port = server::free_port(*port);
         // 26.x: el monolito DrakesPurpur (ya trae Slimefun y las suites); antes de 26: Purpur + Slimefun
         let monolith = server::is_monolith(&inst.mc);
-        let jar = if monolith { server::ensure_drakespurpur(d, &inst.id, sink)? } else { server::ensure_purpur(d, &inst.id, &inst.mc, sink)? };
+        // mods Rust: el DrakesPurpur modificado de rust-mods/ en vez de la release oficial
+        let jar = if inst.rust_mods {
+            server::ensure_rust_server(d, &inst.id)?
+        } else if monolith {
+            server::ensure_drakespurpur(d, &inst.id, sink)?
+        } else {
+            server::ensure_purpur(d, &inst.id, &inst.mc, sink)?
+        };
         server::configure(d, &inst.id, port, *lan)?;
+        if inst.rust_mods {
+            sink.stage("server", "Copiando los mods Rust al servidor local");
+            if server::stage_rust_mods(d, &inst.id)?.is_empty() {
+                warnings.push(format!("No hay mods Rust en {}: el servidor local arranca sin mods.", d.rust_mods().display()));
+            }
+        }
         // paso 5b: Fused con host embebido + monolito 26.x + cliente Java 25 -> el servidor corre dentro del cliente
-        if monolith && installed.java_major >= 25 && fused_jar.as_deref().is_some_and(mods::fused_embeds) {
+        // (no con mods Rust: el servidor con mods corre aparte, con su propio jar y sus mods)
+        if !inst.rust_mods && monolith && installed.java_major >= 25 && fused_jar.as_deref().is_some_and(mods::fused_embeds) {
             o.extra_jvm.push(format!("-Ddrakestar.fused.embedded.jar={}", jar.display()));
             o.extra_jvm.push(format!("-Ddrakestar.fused.embedded.server={}", server::dir(d, &inst.id).display()));
             o.xmx_mb += 3072;

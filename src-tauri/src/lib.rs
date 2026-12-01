@@ -510,6 +510,7 @@ fn folder_path(dirs: &Dirs, kind: &str, id: Option<&str>) -> Res<std::path::Path
         ("instance", _) => return Err("id de instancia inválido".into()),
         ("logs", _) => support::log_dir(dirs),
         ("support", _) => dirs.root().join("support"),
+        ("rust-mods", _) => dirs.rust_mods(),
         _ => dirs.root().to_path_buf(),
     };
     std::fs::create_dir_all(&path).map_err(s)?;
