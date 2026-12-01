@@ -133,6 +133,20 @@ pub fn package_name(url: &str) -> &str {
     url.rsplit_once('/').map(|(_, n)| n).unwrap_or("horizon-package")
 }
 
+/// Resolve the Horizon package URL for the current platform, optionally overridden by a
+/// custom base URL or direct archive URL (e.g. `DRAKESTAR_HORIZON_URL`).
+pub fn package_url_with(override_url: Option<&str>) -> McResult<String> {
+    let default = package_url()?;
+    let Some(raw) = override_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(default.to_string());
+    };
+    if raw.ends_with(".tar.gz") || raw.ends_with(".tgz") || raw.ends_with(".zip") {
+        Ok(raw.to_string())
+    } else {
+        Ok(format!("{}/{}", raw.trim_end_matches('/'), package_name(default)))
+    }
+}
+
 /// El nightly se sobrescribe en cada publicacion: el hash no se puede fijar
 /// (caduca en un dia). Se baja el `SHA256SUMS` que publica junto al paquete y
 /// se verifica contra ESO, como haria un repo: integridad garantizada por el
@@ -169,13 +183,30 @@ pub fn sha_in_sums(sums: &str, name: &str) -> Option<String> {
 /// carpeta con el nombre de la plataforma y se extrae su contenido en la raíz
 /// de `pkg/` (lo que `--root` después le pasa a preparar).
 pub fn install(hz: &Hz) -> McResult<()> {
-    let url = package_url()?;
+    let override_url = std::env::var("DRAKESTAR_HORIZON_URL").ok();
+    let url = package_url_with(override_url.as_deref())?;
+    install_from(hz, &url)
+}
+
+fn map_404(err: McError, url: &str, hz: &Hz) -> McError {
+    match err {
+        McError::Net(drakestar_net::NetError::Http(ref msg)) if msg.contains("404") => McError::NotFound(format!(
+            "Horizon upstream returned 404 for {url} (github.com/horizon-rust/horizon is unavailable). \
+             Set DRAKESTAR_HORIZON_URL to a verified mirror or place {CLIENT_BIN} and {PREPARE_BIN} in {}.",
+            hz.pkg().display()
+        )),
+        other => other,
+    }
+}
+
+/// Download, verify (`SHA256SUMS`), and extract a Horizon package from `url` into `hz.pkg()`.
+pub fn install_from(hz: &Hz, url: &str) -> McResult<()> {
     let name = package_name(url);
-    let sha = nightly_sha256(url)?;
+    let sha = nightly_sha256(url).map_err(|e| map_404(e, url, hz))?;
     std::fs::create_dir_all(&hz.shared)?;
     let tmp = hz.shared.join(name);
     let _ = std::fs::remove_file(&tmp); // si quedo uno a medias de un intento fallido
-    let _n = download_verified(url, &tmp, &sha, None, |_| {})?;
+    let _n = download_verified(url, &tmp, &sha, None, |_| {}).map_err(|e| map_404(e, url, hz))?;
 
     // se extrae a un lado y se sustituye solo si quedó completo: un intento
     // fallido no puede dejar el motor a medias
@@ -805,5 +836,88 @@ mod tests {
         assert_eq!(sanitized_rel(Path::new("horizon-linux-x86_64/../escapado")), None);
         assert_eq!(sanitized_rel(Path::new("/etc/passwd")), None);
         assert_eq!(sanitized_rel(Path::new("")), None);
+    }
+
+    #[test]
+    fn package_url_with_supports_base_and_full_overrides() {
+        let default = package_url_with(None).unwrap();
+        assert_eq!(default, package_url().unwrap());
+        let name = package_name(&default);
+        assert_eq!(
+            package_url_with(Some("https://mirror.example.com/horizon/")).unwrap(),
+            format!("https://mirror.example.com/horizon/{name}")
+        );
+        assert_eq!(
+            package_url_with(Some("https://mirror.example.com/custom.tar.gz")).unwrap(),
+            "https://mirror.example.com/custom.tar.gz"
+        );
+    }
+
+    fn spawn_mock_http(routes: Vec<(&'static str, Vec<u8>)>) -> (u16, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..routes.len() {
+                let Ok((mut stream, _)) = listener.accept() else { break };
+                let mut req = [0u8; 2048];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let first_line = std::str::from_utf8(&req[..n]).unwrap_or("").lines().next().unwrap_or("");
+                let path = first_line.split_whitespace().nth(1).unwrap_or("");
+                if let Some((_, body)) = routes.iter().find(|(p, _)| *p == path) {
+                    let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(body);
+                } else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            }
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn install_from_404_returns_clear_not_found_and_cleans_up() {
+        let dir = std::env::temp_dir().join(format!("hz-404-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hz = Hz { shared: dir.join("shared"), home: dir.join("home"), game: dir.join("game") };
+        let (port, handle) = spawn_mock_http(vec![("/missing", vec![])]);
+        let url = format!("http://127.0.0.1:{port}/horizon-linux-x86_64.tar.gz");
+        let err = install_from(&hz, &url).unwrap_err();
+        let _ = handle.join();
+        match err {
+            McError::NotFound(msg) => {
+                assert!(msg.contains("404"), "unexpected message: {msg}");
+                assert!(msg.contains("DRAKESTAR_HORIZON_URL"), "unexpected message: {msg}");
+            }
+            other => panic!("expected NotFound, got {other:?}"),
+        }
+        assert!(!hz.installed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_from_mock_server_verifies_sha256_and_extracts() {
+        let dir = std::env::temp_dir().join(format!("hz-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tpath = dir.join("horizon-linux-x86_64.tar.gz");
+        targz_de_prueba(&tpath);
+        let sha = drakestar_net::sha256_file(&tpath).unwrap();
+        let archive_bytes = std::fs::read(&tpath).unwrap();
+        let sums_bytes = format!("{sha}  horizon-linux-x86_64.tar.gz\n").into_bytes();
+
+        let hz = Hz { shared: dir.join("shared"), home: dir.join("home"), game: dir.join("game") };
+        let (port, handle) = spawn_mock_http(vec![
+            ("/SHA256SUMS", sums_bytes),
+            ("/horizon-linux-x86_64.tar.gz", archive_bytes),
+        ]);
+        let url = format!("http://127.0.0.1:{port}/horizon-linux-x86_64.tar.gz");
+        install_from(&hz, &url).unwrap();
+        let _ = handle.join();
+        assert!(hz.installed());
+        assert_eq!(std::fs::read(hz.client()).unwrap(), b"cliente");
+        assert_eq!(std::fs::read(hz.prepare()).unwrap(), b"preparar");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

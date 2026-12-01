@@ -133,6 +133,20 @@ fn is_rust_lib(name: &str) -> bool {
     n.ends_with(".dll") || n.ends_with(".so") || n.ends_with(".dylib")
 }
 
+fn is_rust_loader(name: &str) -> bool {
+    name.starts_with("drakes-rust-loader") && name.ends_with(".jar")
+}
+
+fn remove_matching(dir: &std::path::Path, keep: impl Fn(&str) -> bool) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if e.path().is_file() && keep(&e.file_name().to_string_lossy()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
 /// Copia el DrakesPurpur modificado de `rust-mods/` a la carpeta del servidor (en cada arranque, por si se actualizó).
 pub fn ensure_rust_server(d: &Dirs, inst_id: &str) -> McResult<PathBuf> {
     let src = d.rust_mods().join(RUST_SERVER_JAR);
@@ -156,8 +170,15 @@ pub fn stage_rust_mods(d: &Dirs, inst_id: &str) -> McResult<Vec<String>> {
 /// de `rust-mods/`. Devuelve (mods, jars del loader). Los demás archivos de `mods/` (Fabric API...) no se tocan.
 pub fn stage_client_rust_mods(d: &Dirs, game_dir: &std::path::Path) -> McResult<(Vec<String>, Vec<String>)> {
     let libs = sync_matching(&d.rust_mods(), &game_dir.join("rustmods"), is_rust_lib)?;
-    let loader = sync_matching(&d.rust_mods(), &game_dir.join("mods"), |n| n.starts_with("drakes-rust-loader") && n.ends_with(".jar"))?;
+    let loader = sync_matching(&d.rust_mods(), &game_dir.join("mods"), is_rust_loader)?;
     Ok((libs, loader))
+}
+
+/// Remove the staged Drakes Rust Loader jar from `mods/` and Rust libraries from `rustmods/`
+/// when Rust mods are disabled on an instance, leaving all other mods untouched.
+pub fn unstage_client_rust_mods(game_dir: &std::path::Path) {
+    remove_matching(&game_dir.join("mods"), is_rust_loader);
+    remove_matching(&game_dir.join("rustmods"), is_rust_lib);
 }
 
 /// Deja en `dst` exactamente los archivos de `src` que cumplen `keep` (los de `dst` que no lo cumplen se respetan).
@@ -368,6 +389,29 @@ mod tests {
         assert!(!game.join("mods").join("drakes-rust-loader-0.0.9.jar").exists());
         assert!(game.join("mods").join("fabric-api-0.161.0.jar").is_file());
         assert!(!game.join("mods").join(RUST_SERVER_JAR).exists());
+        let _ = std::fs::remove_dir_all(d.root());
+    }
+
+    #[test]
+    fn unstage_client_rust_mods_removes_loader_and_libs_only() {
+        let d = tmp_dirs("unstage");
+        std::fs::create_dir_all(d.rust_mods()).unwrap();
+        for f in ["create_rs.dll", "otro.so", "drakes-rust-loader-0.1.0.jar"] {
+            std::fs::write(d.rust_mods().join(f), f.as_bytes()).unwrap();
+        }
+        let game = d.root().join("game");
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        std::fs::write(game.join("mods").join("fabric-api-0.161.0.jar"), b"api").unwrap();
+        stage_client_rust_mods(&d, &game).unwrap();
+        std::fs::write(game.join("rustmods").join("notes.txt"), b"keep").unwrap();
+
+        unstage_client_rust_mods(&game);
+
+        assert!(!game.join("mods").join("drakes-rust-loader-0.1.0.jar").exists());
+        assert!(game.join("mods").join("fabric-api-0.161.0.jar").is_file());
+        assert!(!game.join("rustmods").join("create_rs.dll").exists());
+        assert!(!game.join("rustmods").join("otro.so").exists());
+        assert!(game.join("rustmods").join("notes.txt").is_file());
         let _ = std::fs::remove_dir_all(d.root());
     }
 
