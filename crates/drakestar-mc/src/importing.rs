@@ -378,7 +378,7 @@ mod tests {
         assert!(d.instance(&i.id).join("config/example.json").exists());
         write(&src, "minecraftinstance.json", r#"{"gameVersion":"1.20.1","baseModLoader":{"name":"forge-47.0"}}"#);
         assert!(import(&d, &src).unwrap_err().to_string().contains("forge"));
-        assert_eq!(Instances::new(&d).list().len(), 4);
+        assert_eq!(Instances::new(&d).list().len(), 5);
     }
     #[test]
     fn imports_modrinth_client_overrides_and_skips_server_files() {
@@ -431,7 +431,7 @@ mod tests {
         std::os::unix::fs::symlink("/etc/hosts", src.join(".minecraft/mods/link.jar")).unwrap();
         let d = Dirs::new(f.0.join("launcher"));
         assert!(import(&d, &src).is_err());
-        assert_eq!(Instances::new(&d).list().len(), 3);
+        assert_eq!(Instances::new(&d).list().len(), 4);
         assert_eq!(fs::read_dir(d.instances()).unwrap().count(), 0);
     }
     #[test]
@@ -479,7 +479,7 @@ mod tests {
         );
         let d = Dirs::new(f.0.join("launcher"));
         assert!(import(&d, &path).unwrap_err().to_string().contains("HTTPS"));
-        assert_eq!(Instances::new(&d).list().len(), 3);
+        assert_eq!(Instances::new(&d).list().len(), 4);
         assert_eq!(fs::read_dir(d.instances()).unwrap().count(), 0);
     }
 }
