@@ -1,5 +1,6 @@
 <script lang="ts">
   import Avatar from '../components/Avatar.svelte';
+  import ElybyForm from '../components/ElybyForm.svelte';
   import Icon from '../components/Icon.svelte';
   import OfflineForm from '../components/OfflineForm.svelte';
   import Progress from '../components/Progress.svelte';
@@ -28,6 +29,11 @@
           <p class="small muted">{t('acc.add_off_hint')}</p>
           <OfflineForm />
         </div>
+        <div class="card stack">
+          <h2>Ely.by</h2>
+          <p class="small muted">{t('ely.hint')}</p>
+          <ElybyForm />
+        </div>
       </div>
     </section>
   {:else if inst}
@@ -48,7 +54,7 @@
           <div class="row" style="gap:8px">
             <select id="acc-select" value={acc.id} disabled={app.busy} onchange={(e) => app.useAccount(e.currentTarget.value)}>
               {#each app.accounts.accounts as a (a.id)}
-                <option value={a.id}>{a.name} · {a.kind === 'microsoft' ? t('acc.microsoft') : t('acc.offline')}</option>
+                <option value={a.id}>{a.name} · {t('acc.' + a.kind)}</option>
               {/each}
             </select>
             <button class="btn sm ghost" type="button" onclick={() => (app.view = 'accounts')}>{t('nav.accounts')}</button>
@@ -57,6 +63,7 @@
       </div>
 
       <div class="row">
+        <button class="btn ghost" type="button" onclick={() => app.openInstanceFolder(inst.id)}><Icon name="folder" /> {t('common.open_folder')}</button>
         {#if live}
           <button class="btn play live" type="button" disabled>{t('play.running')}</button>
           <button class="btn" type="button" onclick={() => app.killGame()}><Icon name="stop" /> {t('play.close_game')}</button>
@@ -92,7 +99,7 @@
             <div class="row">
               <button class="btn sm" type="button" onclick={() => (app.view = 'logs')}><Icon name="file" /> {t('play.view_logs')}</button>
               {#if !app.report?.sent}<button class="btn sm" type="button" onclick={() => app.makeReport(true)}><Icon name="send" /> {t('play.send_report')}</button>{/if}
-              {#if inst.fused}<button class="btn sm" type="button" onclick={() => app.disableFused()}>{t('play.disable_fused')}</button>{/if}
+              {#if app.recoveryInstance?.fused}<button class="btn sm" type="button" onclick={() => app.disableFused()}>{t('play.disable_fused')}</button>{/if}
             </div>
           </div>
         </div>
@@ -114,7 +121,7 @@
         {/each}
       </div>
     </section>
-  {:else}
+  {:else if !app.instancesError}
     <p class="muted">{t('play.no_instances')}</p>
   {/if}
 </div>

@@ -45,24 +45,28 @@ Plugin `tauri-plugin-updater`; endpoint `https://github.com/SlimefunNewHorizons/
 
 El `.msi` instala por equipo (pide administrador al actualizar); el `.exe` (NSIS, modo `both`) puede instalarse por usuario y no pide permisos: es el recomendado. El actualizador respeta el tipo con el que se instaló. WebView2 se descarga solo si falta (`downloadBootstrapper`).
 
-## Servidor local gestionado («Slimefun en solitario / LAN»)
+## Servidor local y modo embebido («Slimefun en solitario / LAN»)
 
-Destino de instancia `local` (`{ "kind": "local", "port": 25570, "lan": false }`). Al pulsar JUGAR el launcher prepara el servidor, lo arranca sin ventana, espera a que abra el puerto y lanza el cliente directo a `127.0.0.1:<puerto>`; al cerrar el juego (o el launcher) mata el servidor.
+Destino de instancia `local` (`{ "kind": "local", "port": 25570, "lan": false }`). La plantilla `slimefun-solo` viene con `fused: true` por defecto (`e009f54`, Paso 5c):
 
-- **26.x**: baja el último release estable de `SlimefunNewHorizons/DrakesPurpur` (`purpur-paperclip-*.jar`, ~95 MB, tamaño verificado). Es el **monolito**: Purpur + núcleo Drakes + 9 suites con Slimefun y los 94 addons; no se instalan plugins aparte. Java 25 gestionado, `--enable-native-access=ALL-UNNAMED`; el puente Rust viene apagado por defecto en el kernel (con respaldo en Java).
+- **Modo embebido en la misma JVM (26.x + Java 25 + Fused `v1.0.0-alpha.4+` con `Embed.class`)**: `play::prepare` detecta `com/drakescraft/fused/embed/Embed.class` en el jar de Fused (`mods::fused_embeds`), suma `+3072 MB` al `Xmx` del cliente y le pasa `-Ddrakestar.fused.embedded.jar=<monolito>` y `-Ddrakestar.fused.embedded.server=<dir>` sin crear un proceso `LocalServer` aparte (`6a8dfb9`, `f879008`, `39e9045`). `DrakeStarFusedClient` arranca el monolito **DrakesPurpur 26.2 (`b141`)** con **Slimefun + las 9 suites (`Drakes-Suites@26.x`) y el motor nativo Rust FFM/JNI** dentro de la JVM del cliente en un cargador aislado (`Embed` / `SpikeLoader` / `SpikeHooks`), redirigiendo `user.dir` a `server/`, aislando Log4j2 y rutas JNI por cargador e interceptando `System.exit` al parar. Verificado en E2E real con Xvfb (`Local play E2E` CI [#45352095359](https://github.com/SlimefunNewHorizons/DrakeStar-Launcher/actions/runs/45352095359) y `drakestar-fused` CI [#45324294951](https://github.com/SlimefunNewHorizons/drakestar-fused/actions/runs/45324294951)). Para ensayar un jar local de Fused o del monolito sin consultar GitHub: `DRAKESTAR_FUSED_JAR=<ruta>` y `DRAKESTAR_PURPUR_JAR=<ruta>`.
+- **Modo servidor local gestionado (respaldo si Fused está desactivado, sin `Embed.class` o en versiones anteriores a 26.x)**: al pulsar JUGAR el launcher prepara el servidor, lo arranca sin ventana aparte, espera a que abra el puerto y lanza el cliente directo a `127.0.0.1:<puerto>`; al cerrar el juego (o el launcher) detiene el servidor.
+- **26.x**: baja el release del monolito `SlimefunNewHorizons/DrakesPurpur` (`purpur-paperclip-*.jar`, ~95 MB, tamaño verificado): Purpur + núcleo Drakes + 9 suites con Slimefun; no se instalan plugins aparte. Java 25 gestionado, `--enable-native-access=ALL-UNNAMED`.
 - **Antes de 26**: Purpur (API de PurpurMC, MD5 verificado) + `Slimefun-*-<mc>-SNAPSHOT.jar` de Slimefun4-Drake si existe para esa versión (si no, avisa y abre sin Slimefun).
 - Carpeta: `<root>/instances/<id>/server/` (mundo, `plugins/`, `server.properties`). Se impone `server-port`, `server-ip` (127.0.0.1 salvo `lan`), `online-mode=false`; el resto de `server.properties` se respeta. Se escribe `eula=true` (la nota de la instancia avisa de que jugar implica aceptar el EULA de Mojang).
-- RAM: el servidor usa la mitad de la memoria de la instancia (mín. 3 GB en monolito, 1,5 GB en Purpur). Registro: `server/logs/launcher-server.log`.
-- Plantillas antiguas «Slimefun solitario» con Fused en el menú migran solas a esta.
-- No probado aún con un jugador real desde la interfaz; sí el arranque del monolito (`Done` en ~22 s) y de Purpur 1.21.11 + Slimefun.
+- RAM: en modo embebido suma `+3072 MB` al cliente (~6 GB recomendados); en proceso aparte usa la mitad de la memoria de la instancia (mín. 3 GB en monolito, 1,5 GB en Purpur). Registro: `server/logs/latest.log` (y `server/logs/launcher-server.log` en proceso aparte).
+- Plantillas antiguas «Slimefun solitario» (con Fused al menú o con `fused: false` previas al paso 5c) migran solas a la plantilla con Fused embebido preservando las instancias personalizadas.
 
-## Por qué Fused no es el camino para Slimefun
+## Por qué el modo embebido en 26.2 aísla el monolito completo (y no un traductor Bukkit sobre IntegratedServer)
 
-Un Bukkit dentro del servidor integrado no cubre el objetivo (Fabric, Forge y NeoForge, 1.20 a 26.2, monolito y optimizaciones Rust del núcleo): Cardboard es solo Fabric 1.21.x (probado en 1.21.11: carga, pero Slimefun falla al crear cabezas de jugador, `CustomGameProfile.apply`), Arclight llega a 1.21.1, y las optimizaciones viven en el núcleo de DrakesPurpur. Por eso se ejecuta el DrakesPurpur real aparte y automático. Fused queda como mod opcional alfa.
+Un traductor Bukkit sobre el `IntegratedServer` vanilla no cubre el objetivo (Fabric, Forge y NeoForge, 1.20 a 26.2, monolito y optimizaciones Rust del núcleo): Cardboard es solo Fabric 1.21.x (probado en 1.21.11: carga, pero Slimefun falla al crear cabezas de jugador, `CustomGameProfile.apply`), Arclight llega a 1.21.1, y las optimizaciones viven en el núcleo de DrakesPurpur. Por eso en 26.2 (Java 25+) **Fused embebe el monolito DrakesPurpur real completo dentro de la misma JVM del cliente** en un `URLClassLoader` aislado (`Embed` / `SpikeLoader` / `SpikeHooks`), y cuando Fused no se usa (o en 1.20–1.21) el launcher ejecuta el servidor local gestionado en segundo plano.
 
 ## DrakeStar Fused (1.20 a 26.2)
 
-Repo `drakestar-fused`. Desde la **1.0.0-alpha.3** es un solo `.jar` de Fabric **sin mixins** (usa los eventos `SERVER_STARTING/STOPPING` de Fabric API, que no dependen de los nombres internos de Minecraft), así que sirve igual en versiones ofuscadas (1.20 a 1.21.11) y no ofuscadas (26.x). Probado con el launcher en **1.20.1, 1.21.1, 1.21.11, 26.1 y 26.2** (carga, menú y creación de mundo en 1.21.1). Las alpha.1 y alpha.2 usaban mixins sin remapear y **tumban el juego al arrancar**: el launcher las ignora y borra sus `.jar`. Estado real: prepara el entorno del servidor integrado (carpeta `plugins/`, puente Rust opcional) pero **el host Bukkit todavía no ejecuta plugins**; la interfaz lo marca como alfa. Publicar: subir `mod_version` en `gradle.properties` y empujar la etiqueta `vX.Y.Z` (el flujo compila, comprueba el jar con `release-artifacts/check_jar.py` y crea el release con `drakestar-fused-fabric-universal-<versión>.jar`). **Publicada: [v1.0.0-alpha.3](https://github.com/SlimefunNewHorizons/drakestar-fused/releases/tag/v1.0.0-alpha.3)**; el launcher la instala sola en las instancias con Fused (y borra los jars de las alpha.1/2). Si no hubiera ningún release válido, abre la instancia sin Fused y lo avisa.
+Repo `drakestar-fused`. Desde la **1.0.0-alpha.3** se publica como jars universales **sin mixins** (para Fabric, NeoForge y Forge en **1.0.0-alpha.4**), de modo que sirve igual en versiones ofuscadas (1.20 a 1.21.11) y no ofuscadas (26.x). Probado con el launcher en **1.20.1, 1.21.1, 1.21.11, 26.1 y 26.2**. Las alpha.1 y alpha.2 usaban mixins sin remapear y **tumban el juego al arrancar**: el launcher las ignora y borra sus `.jar`. Estado real en **[v1.0.0-alpha.4](https://github.com/SlimefunNewHorizons/drakestar-fused/releases/tag/v1.0.0-alpha.4)**:
+- En **Fabric 26.2 (Java 25+)** con destino local y monolito 26.x (`slimefun-solo`), incluye el host embebido (`Embed.class`, `SpikeLoader`, `SpikeHooks`) que arranca el monolito **DrakesPurpur 26.2 (`b141`)** con **Slimefun + las 9 suites (`Drakes-Suites@26.x`) y el motor Rust FFM/JNI** dentro de la misma JVM del cliente, sin proceso externo (evidencia completa de los pasos 1–5 en `drakestar-fused/docs/EMBEDDED_SERVER_SPIKE.md`).
+- En mundos singleplayer vanilla 1.20–1.21 (fuera del monolito 26.2), prepara el entorno del servidor integrado (carpeta `plugins/`, puente Rust opcional) sin traducir plugins Bukkit sobre `IntegratedServer`.
+- Publicar: subir `mod_version` en `gradle.properties` y empujar la etiqueta `vX.Y.Z` (el flujo compila, comprueba los tres jars con `release-artifacts/check_jar.py` y crea el release con `drakestar-fused-<loader>-universal-<versión>.jar`). El launcher instala automáticamente el último release válido en las instancias con Fused (o usa `DRAKESTAR_FUSED_JAR` en pruebas locales). Si no hubiera ningún release válido, abre la instancia sin Fused y lo avisa.
 
 ## Horizon (cliente Rust, Minecraft 26.3)
 
@@ -81,11 +85,12 @@ Probado sobre los archivos **publicados** (no solo sobre compilaciones locales):
 | Flujo de release | etiqueta `v0.6.0` → Linux, Windows y macOS en verde; `latest.json` con firma en 11 plataformas | ok |
 | Windows (`.msi`) | extraído con `msiexec /a` (sin instalar), WebView2 + `tools/e2e/cdp-shot.mjs`: bienvenida, cuenta sin premium, JUGAR → Minecraft 1.21.11 abierto, «Cerrar el juego» sin falso fallo (código 1 de `TerminateProcess`), «Buscar actualizaciones» → «Ya tienes la última versión» | ok |
 | Linux (`.AppImage`) | WSL2 + Xvfb: arranca y muestra la interfaz | ok |
+| Linux (`.deb`, ensayo 2026-11-17) | Ubuntu 24.04 nuevo en Docker, sin red: instalar 0.5.2, abrir GUI como UID 10001, actualizar por `dpkg` a 0.6.0 y abrir su GUI; ambas capturas revisadas, binarios idénticos al payload y archivo centinela sintético intacto | ok en contenedor Xvfb |
 | Actualizador | app compilada con versión 0.5.99 detecta la 0.6.0 en el `latest.json` publicado (banner y botón «Actualizar y reiniciar») | detección ok |
 | Web | `POST /api/launcher/report` en producción → 202; el zip se lee desde Star (0644) | ok |
 | Fused | jar publicado verificado por SHA-256 y probado en 1.21.1 y 26.2 (antes, 1.20.1, 1.21.11 y 26.1) | ok |
 
-**No probado** (necesita máquinas limpias o cuentas reales): instalación real del `.msi`/`.exe` y del `.deb`/`.rpm`, macOS (`.dmg`, no está firmado ni notarizado), la **instalación** de una actualización (solo su detección) y el login de Microsoft completo (falta el client ID propio).
+**No probado** (necesita máquinas limpias o cuentas reales): instalación real del `.msi`/`.exe` y `.rpm`, macOS (`.dmg`, no está firmado ni notarizado), la **instalación de una actualización desde la aplicación** (solo su detección) y el login de Microsoft completo (falta el client ID propio). El ensayo `.deb` acredita instalación y actualización mediante el gestor de paquetes en un contenedor; no un escritorio físico/VM ni partidas reales. Ambos arranques mostraron un aviso AT-SPI por ausencia del bus de accesibilidad en la imagen mínima, sin impedir render ni captura. Reproducción: `tools/e2e/README.md`, sección de instalación Debian.
 
 ## Problemas frecuentes
 
@@ -97,3 +102,38 @@ Probado sobre los archivos **publicados** (no solo sobre compilaciones locales):
 - **El juego se cierra al abrir**: *Registros → Juego*; el aviso ofrece desactivar Fused o enviar el reporte.
 - **Antivirus bloquea Java o el launcher**: añadir excepción a la carpeta de datos.
 - **Sin internet**: lo ya descargado funciona sin conexión (se omiten mods y comprobaciones y se avisa).
+
+## Importar instancias y elegir memoria
+
+En **Instancias → Importar instancia**, pega la ruta absoluta de una instancia o un
+archivo exportado y pulsa **Revisar**. Se muestran nombre, versión de Minecraft,
+loader y RAM antes de **Importar copia**.
+
+- **Prism / MultiMC:** carpeta con `mmc-pack.json` e `instance.cfg`, o ZIP exportado;
+  admite el directorio de juego `.minecraft/` y `minecraft/`.
+- **CurseForge:** carpeta de una instancia **ya instalada**, con
+  `minecraftinstance.json` y sus mods descargados. No admite el ZIP del catálogo
+  (`manifest.json`), que requiere resolver descargas de CurseForge.
+- **Modrinth:** archivo `.mrpack` exportado, con `modrinth.index.json`;
+  descarga archivos de cliente desde `https://cdn.modrinth.com/`, comprueba SHA-1 y
+  tamaño, y aplica `overrides/` seguido de `client-overrides/`. Omite archivos
+  exclusivos del servidor. Otros hosts de descarga se rechazan explícitamente.
+
+Solo admite **Vanilla y Fabric**, dentro del rango de Minecraft del launcher.
+Forge, NeoForge, Quilt y componentes Prism desconocidos se rechazan antes de
+crear una instancia. La versión de Fabric importada se conserva al jugar.
+
+Se copian mods, configuraciones, partidas, recursos, shaders, capturas, esquemas,
+scripts y opciones/servidores a una carpeta nueva `instances/importada-N`.
+La instancia original y las existentes se conservan. No se importan cuentas,
+logs, comandos de inicio ni argumentos JVM. Hay un límite de 4 GiB; se rechazan
+rutas absolutas, escapes de directorio, enlaces simbólicos y archivos especiales.
+Si falla la copia o una descarga, no se registra la instancia y se retiran los
+archivos parciales. Las importaciones no corren durante una partida.
+
+Las instancias nuevas e importadas reciben un presupuesto basado en la RAM física
+(Windows, macOS y Linux): la mitad del equipo, hasta 6 GiB recomendados. Por
+ejemplo, 4/8/16 GiB de RAM recomiendan 2/4/6 GiB de heap. El deslizador permite
+ajustarlo hasta la mitad de RAM (máximo 64 GiB); **Usar memoria recomendada**
+restaura el presupuesto. Las instancias guardadas conservan su ajuste manual.
+Este presupuesto es el heap del cliente: el servidor local también necesita RAM.

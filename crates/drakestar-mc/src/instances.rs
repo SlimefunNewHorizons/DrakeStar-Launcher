@@ -32,6 +32,8 @@ pub struct Instance {
     pub name: String,
     pub mc: String,
     pub loader: Loader,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader_version: Option<String>,
     pub target: Target,
     /// Instala Sodium, Lithium, FerriteCore... (solo Fabric).
     #[serde(default)]
@@ -45,6 +47,9 @@ pub struct Instance {
     pub extra_jvm: Vec<String>,
     #[serde(default)]
     pub note: String,
+    /// Servidor local con el DrakesPurpur modificado y los mods Rust de `rust-mods/`. Solo 26.x.
+    #[serde(default)]
+    pub rust_mods: bool,
 }
 
 fn default_ram() -> u32 {
@@ -59,11 +64,22 @@ impl Instance {
         if !crate::manifest::supported(&self.mc) {
             return Err(McError::Invalid(format!("Minecraft {} esta fuera del rango soportado ({} a {})", self.mc, crate::manifest::MIN_SUPPORTED, crate::manifest::MAX_SUPPORTED)));
         }
+        if let Some(v) = &self.loader_version {
+            if v.is_empty() || v.len() > 64 || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_') {
+                return Err(McError::Invalid("version de loader no valida".into()));
+            }
+        }
         if (self.performance || self.fused) && self.loader != Loader::Fabric {
             return Err(McError::Invalid("los mods de rendimiento y Fused necesitan Fabric".into()));
         }
-        if matches!(self.target, Target::Local { .. }) && (self.fused || self.performance && self.loader != Loader::Fabric) {
-            return Err(McError::Invalid("un servidor local no usa Fused (los plugins van en el servidor)".into()));
+        if matches!(self.target, Target::Local { .. }) && self.fused && !crate::server::is_monolith(&self.mc) {
+            return Err(McError::Invalid("un servidor local solo admite Fused en 26.x (monolito embebido)".into()));
+        }
+        if self.rust_mods && !(matches!(self.target, Target::Local { .. }) && crate::server::is_monolith(&self.mc)) {
+            return Err(McError::Invalid("los mods Rust necesitan servidor local y Minecraft 26.x".into()));
+        }
+        if self.rust_mods && self.loader != Loader::Fabric {
+            return Err(McError::Invalid("los mods Rust necesitan Fabric en el cliente (Drakes Rust Loader)".into()));
         }
         if self.xmx_mb < 1024 || self.xmx_mb > 65536 {
             return Err(McError::Invalid("la memoria debe estar entre 1024 y 65536 MB".into()));
@@ -79,6 +95,7 @@ pub fn presets() -> Vec<Instance> {
             id: "drakescraft".into(),
             name: "DrakesCraft (online)".into(),
             mc: "1.21.11".into(),
+            loader_version: None,
             loader: Loader::Fabric,
             target: Target::Server { address: "mc.drakescraft.cl:25565".into() },
             performance: true,
@@ -86,23 +103,27 @@ pub fn presets() -> Vec<Instance> {
             xmx_mb: 4096,
             extra_jvm: vec![],
             note: "Entra directo al servidor oficial (Java y Bedrock comparten la IP).".into(),
+            rust_mods: false,
         },
         Instance {
             id: "slimefun-solo".into(),
             name: "Slimefun en solitario / LAN".into(),
             mc: "26.2".into(),
+            loader_version: None,
             loader: Loader::Fabric,
             target: Target::Local { port: 25570, lan: false },
             performance: true,
-            fused: false,
+            fused: true,
             xmx_mb: 3072,
             extra_jvm: vec![],
-            note: "Servidor propio en tu equipo con el monolito DrakesPurpur (Slimefun y las suites, Java 25; pide ~6 GB de RAM libres): el launcher lo arranca y entras solo. Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
+            note: "Servidor propio en tu equipo con el monolito DrakesPurpur embebido en el cliente con Fused (Slimefun y las suites, Java 25; pide ~6 GB de RAM libres): el launcher lo arranca y entras solo. Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
+            rust_mods: false,
         },
         Instance {
             id: "vanilla-latest".into(),
             name: "Minecraft vanilla".into(),
             mc: "1.21.11".into(),
+            loader_version: None,
             loader: Loader::Vanilla,
             target: Target::Menu,
             performance: false,
@@ -110,6 +131,21 @@ pub fn presets() -> Vec<Instance> {
             xmx_mb: 3072,
             extra_jvm: vec![],
             note: "Sin mods.".into(),
+            rust_mods: false,
+        },
+        Instance {
+            id: "create-rust".into(),
+            name: "Create en Rust (solitario)".into(),
+            mc: "26.2".into(),
+            loader_version: None,
+            loader: Loader::Fabric,
+            target: Target::Local { port: 25571, lan: false },
+            performance: true,
+            fused: false,
+            xmx_mb: 6144,
+            extra_jvm: vec![],
+            note: "Prueba de mods en Rust: servidor local con el DrakesPurpur modificado y cliente Fabric con el Drakes Rust Loader. Pon en la carpeta rust-mods el jar del server, drakes-rust-loader-*.jar y los mods (create_rs). Al jugar aceptas el EULA de Mojang (aka.ms/MinecraftEULA).".into(),
+            rust_mods: true,
         },
     ]
 }
@@ -124,24 +160,38 @@ impl Instances {
     }
 
     /// Lista guardada; la primera vez crea las plantillas.
+    /// Para distinguir un catálogo vacío de un error, usa `try_list`.
     pub fn list(&self) -> Vec<Instance> {
-        match std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str::<Vec<Instance>>(&t).ok()) {
-            Some(mut v) => {
-                // la plantilla antigua de Slimefun solitario (Fused alfa en el menu) pasa al servidor local
-                if let Some(x) = v.iter_mut().find(|x| x.id == "slimefun-solo" && x.fused && x.target == Target::Menu) {
-                    if let Some(p) = presets().into_iter().find(|p| p.id == "slimefun-solo") {
-                        *x = p;
-                        let _ = self.save(&v);
-                    }
-                }
-                v
-            }
-            None => {
+        self.try_list().unwrap_or_default()
+    }
+
+    /// Lista guardada sin ocultar errores de lectura, formato o migración.
+    pub fn try_list(&self) -> McResult<Vec<Instance>> {
+        self.load()
+    }
+
+    fn load(&self) -> McResult<Vec<Instance>> {
+        let mut v = match std::fs::read_to_string(&self.path) {
+            Ok(t) => serde_json::from_str::<Vec<Instance>>(&t)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let p = presets();
-                let _ = self.save(&p);
-                p
+                self.save(&p)?;
+                return Ok(p);
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // la plantilla antigua de Slimefun solitario (Fused alfa en el menu, o servidor local antes del paso 5c) pasa al servidor local con Fused embebido
+        if let Some(x) = v.iter_mut().find(|x| {
+            x.id == "slimefun-solo"
+                && ((x.fused && x.target == Target::Menu)
+                    || (!x.fused && matches!(x.target, Target::Local { .. })))
+        }) {
+            if let Some(p) = presets().into_iter().find(|p| p.id == "slimefun-solo") {
+                *x = p;
+                self.save(&v)?;
             }
         }
+        Ok(v)
     }
 
     fn save(&self, v: &[Instance]) -> McResult<()> {
@@ -150,12 +200,12 @@ impl Instances {
     }
 
     pub fn get(&self, id: &str) -> McResult<Instance> {
-        self.list().into_iter().find(|i| i.id == id).ok_or_else(|| McError::NotFound(format!("instancia {id}")))
+        self.load()?.into_iter().find(|i| i.id == id).ok_or_else(|| McError::NotFound(format!("instancia {id}")))
     }
 
     pub fn upsert(&self, i: Instance) -> McResult<Instance> {
         i.validate()?;
-        let mut v = self.list();
+        let mut v = self.load()?;
         match v.iter_mut().find(|x| x.id == i.id) {
             Some(x) => *x = i.clone(),
             None => v.push(i.clone()),
@@ -165,7 +215,7 @@ impl Instances {
     }
 
     pub fn remove(&self, id: &str) -> McResult<()> {
-        let mut v = self.list();
+        let mut v = self.load()?;
         v.retain(|i| i.id != id);
         self.save(&v)
     }
@@ -192,19 +242,51 @@ mod tests {
         let mut v = presets().remove(2);
         v.performance = true;
         assert!(v.validate().is_err());
+        let mut local = presets().remove(1);
+        local.fused = true;
+        assert!(local.validate().is_ok());
+        local.mc = "1.21.11".into();
+        assert!(local.validate().is_err());
+    }
+
+    #[test]
+    fn rust_mods_need_local_server_on_26() {
+        let mut c = presets().into_iter().find(|p| p.id == "create-rust").expect("preset create-rust");
+        assert!(c.rust_mods);
+        c.validate().unwrap();
+        c.target = Target::Menu;
+        assert!(c.validate().is_err());
+        let mut s = presets().remove(1);
+        s.rust_mods = true;
+        s.validate().unwrap();
+        s.mc = "1.21.11".into();
+        assert!(s.validate().is_err());
+        // El cliente necesita Fabric para el Drakes Rust Loader.
+        c.target = Target::Local { port: 25571, lan: false };
+        c.loader = Loader::Vanilla;
+        c.performance = false;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn instances_without_rust_mods_field_still_load() {
+        let mut v = serde_json::to_value(presets().remove(0)).unwrap();
+        v.as_object_mut().unwrap().remove("rust_mods");
+        let i: Instance = serde_json::from_value(v).unwrap();
+        assert!(!i.rust_mods);
     }
 
     #[test]
     fn store_roundtrip() {
         let d = Dirs::new(std::env::temp_dir().join(format!("dsmc-inst-{}", std::process::id())));
         let s = Instances::new(&d);
-        assert_eq!(s.list().len(), 3);
+        assert_eq!(s.list().len(), 4);
         let mut x = s.get("drakescraft").unwrap();
         x.xmx_mb = 6144;
         s.upsert(x).unwrap();
         assert_eq!(s.get("drakescraft").unwrap().xmx_mb, 6144);
         s.remove("vanilla-latest").unwrap();
-        assert_eq!(s.list().len(), 2);
+        assert_eq!(s.list().len(), 3);
         let _ = std::fs::remove_dir_all(d.root());
     }
 }

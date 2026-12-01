@@ -5,6 +5,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Regresiones Debian/RPM, capturador e IPC del instalador
+        run: python3 -m unittest discover -s tools/e2e/linux-install -p 'test_*.py' -v
       - uses: dtolnay/rust-toolchain@stable
       # Logica sin Tauri: no necesita librerias graficas
       - run: cargo test -p drakestar-mc -p drakestar-net
@@ -14,7 +16,7 @@ jobs:
         run: python3 tools/gen_brand.py && git diff --exit-code assets
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,6 +26,14 @@ jobs:
       - name: svelte-check + vite build
         run: npm run build
         working-directory: ui
+      - name: Instalar Chromium para las regresiones de interfaz
+        run: npx playwright install --with-deps chromium
+        working-directory: ui
+        timeout-minutes: 10
+      - name: Catalogo y flujos Starling en Chromium
+        run: npm run test:browser
+        working-directory: ui
+        timeout-minutes: 10
       - uses: actions/upload-artifact@v4
         with: { name: ui-dist, path: ui/dist }
 
@@ -41,3 +51,10 @@ jobs:
         with: { name: ui-dist, path: ui/dist }
       - name: Workspace completo (incluye el glue de Tauri)
         run: cargo test --workspace
+      # release.yml only runs on tags: run the same build here, including beforeBuildCommand, from the repo root.
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: npm ci
+        working-directory: ui
+      - name: tauri build (no bundle, no signing)
+        run: ui/node_modules/.bin/tauri build --debug --no-bundle
