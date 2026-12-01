@@ -50,6 +50,8 @@ pub struct Plan {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+    /// Variables de entorno del proceso (motores que las necesitan, p. ej. Horizon).
+    pub envs: BTreeMap<String, String>,
 }
 
 fn subst(s: &str, vars: &BTreeMap<&str, String>) -> String {
@@ -107,6 +109,34 @@ pub fn plan(d: &Dirs, inst: &Installed, s: &Session, o: &Options) -> McResult<Pl
 
     // JVM
     let mut jvm: Vec<String> = vec![format!("-Xmx{}M", o.xmx_mb.max(512)), format!("-Xms{}M", o.xms_mb.max(256).min(o.xmx_mb.max(512)))];
+    // Flags de Aikar (G1GC tuneado): sin ellas el juego tirotea con mods por
+    // más Sodium que le pongas. `extra_jvm` del perfil va después y puede
+    // sobreescribir cualquiera.
+    for f in [
+        "-XX:+UseG1GC",
+        "-XX:+ParallelRefProcEnabled",
+        "-XX:MaxGCPauseMillis=200",
+        "-XX:+UnlockExperimentalVMOptions",
+        "-XX:+DisableExplicitGC",
+        "-XX:+AlwaysPreTouch",
+        "-XX:G1NewSizePercent=30",
+        "-XX:G1MaxNewSizePercent=40",
+        "-XX:G1HeapRegionSize=8M",
+        "-XX:G1ReservePercent=20",
+        "-XX:G1HeapWastePercent=5",
+        "-XX:G1MixedGCCountTarget=4",
+        "-XX:InitiatingHeapOccupancyPercent=15",
+        "-XX:G1MixedGCLiveThresholdPercent=90",
+        "-XX:G1RSetUpdatingPauseTimePercent=5",
+        "-XX:SurvivorRatio=32",
+        "-XX:+PerfDisableSharedMem",
+        "-XX:G1SATBBufferEnqueueingThresholdPercent=30",
+        "-XX:+UseStringDeduplication",
+        // LWJGL moderno sobre Java 17+: sin esto hay warnings de acceso nativo
+        "--enable-native-access=ALL-UNNAMED",
+    ] {
+        jvm.push(f.to_string());
+    }
     match inst.merged.arguments.as_ref() {
         Some(a) if !a.jvm.is_empty() => {
             for arg in &a.jvm {
@@ -150,7 +180,7 @@ pub fn plan(d: &Dirs, inst: &Installed, s: &Session, o: &Options) -> McResult<Pl
     let mut args = jvm;
     args.push(main_class);
     args.extend(game);
-    Ok(Plan { program: o.java_bin.clone(), args, cwd: o.game_dir.clone() })
+    Ok(Plan { program: o.java_bin.clone(), args, cwd: o.game_dir.clone(), envs: BTreeMap::new() })
 }
 
 /// Proceso del juego en ejecucion.
@@ -182,6 +212,9 @@ pub fn spawn(
     std::fs::create_dir_all(&plan.cwd)?;
     let mut cmd = Command::new(&plan.program);
     cmd.args(&plan.args).current_dir(&plan.cwd).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    for (k, v) in &plan.envs {
+        cmd.env(k, v);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -257,6 +290,18 @@ mod tests {
             asset_index: "17".into(),
             logging_arg: Some("-Dlog4j.configurationFile=/l.xml".into()),
         }
+    }
+
+    #[test]
+    fn plan_lleva_flags_de_aikar() {
+        let p = plan(&Dirs::new("/r"), &inst(r#"{"id":"1.21.11","mainClass":"net.minecraft.client.main.Main","minecraftArguments":"--username ${auth_player_name} --session ${auth_access_token}"}"#, vec!["/a"]), &Session::offline("Zed"), &Options { game_dir: "/g".into(), java_bin: "j".into(), xmx_mb: 4096, xms_mb: 1024, ..Default::default() }).unwrap();
+        let j = p.args.join(" ");
+        assert!(j.contains("-XX:+UseG1GC"), "{j}");
+        assert!(j.contains("-XX:MaxGCPauseMillis=200"), "{j}");
+        assert!(j.contains("-XX:+AlwaysPreTouch"), "{j}");
+        assert!(j.contains("--enable-native-access=ALL-UNNAMED"), "{j}");
+        // y extra_jvm del perfil sigue pudiendo ir después (override)
+        assert!(j.contains("-Xmx4096M"), "{j}");
     }
 
     #[test]

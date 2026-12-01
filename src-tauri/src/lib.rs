@@ -115,6 +115,15 @@ fn account_add_offline(st: State<'_, AppState>, name: String) -> Res<Account> {
     Accounts::new(&st.dirs).add_offline(name.trim()).map_err(s)
 }
 #[tauri::command]
+async fn account_add_elyby(st: State<'_, AppState>, username: String, password: String, totp: String) -> Res<Account> {
+    let dirs = st.dirs.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client_token = Settings::load(&dirs).device_id;
+        let (session, token) = drakestar_mc::ely::authenticate(&username, &password, &totp, &client_token).map_err(s)?;
+        Accounts::new(&dirs).add_elyby(&session, &token).map_err(s)
+    }).await.map_err(|_| "No se pudo completar el acceso Ely.by.".to_string())?
+}
+#[tauri::command]
 fn account_remove(st: State<'_, AppState>, id: String) -> Res<()> {
     Accounts::new(&st.dirs).remove(&id).map_err(s)
 }
@@ -189,15 +198,34 @@ fn msa_cancel(st: State<'_, AppState>) {
 
 // ---------- instancias ----------
 #[tauri::command]
-fn instances_list(st: State<'_, AppState>) -> Vec<Instance> {
-    Instances::new(&st.dirs).list()
+fn instances_list(st: State<'_, AppState>) -> Res<Vec<Instance>> {
+    Instances::new(&st.dirs).try_list().map_err(s)
+}
+#[tauri::command]
+fn memory_profile() -> drakestar_mc::memory::MemoryProfile {
+    drakestar_mc::memory::MemoryProfile::detect()
+}
+#[tauri::command]
+async fn instance_import_preview(st: State<'_, AppState>, source: String) -> Res<drakestar_mc::importing::Preview> {
+    let dirs = st.dirs.clone();
+    tauri::async_runtime::spawn_blocking(move || drakestar_mc::importing::preview(&dirs, std::path::Path::new(&source)).map_err(s)).await.map_err(s)?
+}
+#[tauri::command]
+async fn instance_import(st: State<'_, AppState>, source: String) -> Res<Instance> {
+    if st.busy.swap(true, Ordering::SeqCst) { return Err("Ya hay una partida o una importacion en curso.".into()); }
+    let dirs = st.dirs.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || drakestar_mc::importing::import(&dirs, std::path::Path::new(&source)).map_err(s)).await.map_err(s);
+    st.busy.store(false, Ordering::SeqCst);
+    result?
 }
 #[tauri::command]
 fn instance_save(st: State<'_, AppState>, instance: Instance) -> Res<Instance> {
+    if st.busy.load(Ordering::SeqCst) { return Err("Espera a que termine la operación o cierra el juego antes de editar instancias.".into()); }
     Instances::new(&st.dirs).upsert(instance).map_err(s)
 }
 #[tauri::command]
 fn instance_delete(st: State<'_, AppState>, id: String) -> Res<()> {
+    if st.busy.load(Ordering::SeqCst) { return Err("Espera a que termine la operación o cierra el juego antes de borrar instancias.".into()); }
     Instances::new(&st.dirs).remove(&id).map_err(s)
 }
 #[tauri::command]
@@ -209,6 +237,30 @@ async fn versions_supported(st: State<'_, AppState>) -> Res<Vec<String>> {
     })
     .await
     .map_err(s)?
+}
+
+// ---------- catálogo por instancia ----------
+#[tauri::command]
+async fn catalog_search(st: State<'_, AppState>, instance: String, kind: drakestar_mc::catalog::Kind, query: String) -> Res<Vec<drakestar_mc::catalog::Hit>> {
+    let inst = Instances::new(&st.dirs).get(&instance).map_err(s)?;
+    tauri::async_runtime::spawn_blocking(move || drakestar_mc::catalog::search(&inst, kind, &query).map_err(s)).await.map_err(s)?
+}
+#[tauri::command]
+fn catalog_list(st: State<'_, AppState>, instance: String) -> Res<Vec<drakestar_mc::catalog::Entry>> {
+    let inst = Instances::new(&st.dirs).get(&instance).map_err(s)?;
+    drakestar_mc::catalog::list(&st.dirs, &inst).map_err(s)
+}
+#[tauri::command]
+async fn catalog_change(st: State<'_, AppState>, instance: String, kind: drakestar_mc::catalog::Kind, project: String, remove: bool) -> Res<Vec<drakestar_mc::catalog::Entry>> {
+    let inst = Instances::new(&st.dirs).get(&instance).map_err(s)?;
+    if st.busy.swap(true, Ordering::SeqCst) { return Err("Cierra el juego y espera a que termine la operación en curso.".into()); }
+    let dirs = st.dirs.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        if remove { drakestar_mc::catalog::remove(&dirs, &inst, &project) }
+        else { drakestar_mc::catalog::install(&dirs, &inst, kind, &project) }.map_err(s)
+    }).await.map_err(s);
+    st.busy.store(false, Ordering::SeqCst);
+    result?
 }
 
 // ---------- jugar ----------
@@ -341,6 +393,9 @@ fn play(app: AppHandle, st: State<'_, AppState>, instance_id: String, account_id
                 emit("running", String::new(), None, prepared.warnings);
             }
             Err(e) => {
+                if let Some(sv) = st.server.lock().unwrap().take() {
+                    sv.kill();
+                }
                 support::app_log(&dirs, "ERROR", &format!("spawn: {e}"));
                 st.busy.store(false, Ordering::SeqCst);
                 emit("error", e.to_string(), None, vec![]);
@@ -363,10 +418,43 @@ fn game_kill(st: State<'_, AppState>) {
 }
 
 // ---------- soporte y logs ----------
+fn newest_existing_file(candidates: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    candidates
+        .iter()
+        .filter(|p| p.is_file())
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+        .cloned()
+}
+
+/// Directorio activo de logs/crashes de una instancia (elige entre la raiz JVM y `horizon-home/` segun la sesion mas reciente).
+fn instance_game_dir(dirs: &Dirs, id: &str) -> std::path::PathBuf {
+    let base = dirs.instance(id);
+    let hz_home = drakestar_mc::horizon::paths(dirs, id).home;
+    let base_log = newest_existing_file(&[base.join("logs/launcher-session.log"), base.join("logs/latest.log")]);
+    let hz_log = newest_existing_file(&[hz_home.join("logs/launcher-session.log"), hz_home.join("logs/latest.log")]);
+    match (base_log, hz_log) {
+        (Some(b), Some(h)) => {
+            let bt = b.metadata().and_then(|m| m.modified()).ok();
+            let ht = h.metadata().and_then(|m| m.modified()).ok();
+            if ht > bt { hz_home } else { base }
+        }
+        (None, Some(_)) => hz_home,
+        _ => base,
+    }
+}
+
+fn game_log_path(dirs: &Dirs, id: &str) -> std::path::PathBuf {
+    let gdir = instance_game_dir(dirs, id);
+    let logs = gdir.join("logs");
+    let session = logs.join("launcher-session.log");
+    let latest = logs.join("latest.log");
+    newest_existing_file(&[session.clone(), latest]).unwrap_or(session)
+}
+
 #[tauri::command]
 fn logs_read(st: State<'_, AppState>, source: String, instance: Option<String>, max_lines: usize) -> Vec<String> {
     let path = match (source.as_str(), instance) {
-        ("game", Some(id)) if safe_id(&id) => st.dirs.instance(&id).join("logs").join("latest.log"),
+        ("game", Some(id)) if safe_id(&id) => game_log_path(&st.dirs, &id),
         _ => support::log_dir(&st.dirs).join("launcher.log"),
     };
     let path = if source == "launcher" {
@@ -393,7 +481,7 @@ async fn support_report(st: State<'_, AppState>, instance: Option<String>, send:
             instance: inst.as_ref().map(|i| i.id.clone()),
             minecraft: inst.as_ref().map(|i| i.mc.clone()),
             exit_code: None,
-            game_dir: inst.as_ref().map(|i| dirs.instance(&i.id)),
+            game_dir: inst.as_ref().map(|i| instance_game_dir(&dirs, &i.id)),
         };
         let zip = support::bundle(&dirs, &ctx).map_err(s)?;
         let mut sent = false;
@@ -408,16 +496,30 @@ async fn support_report(st: State<'_, AppState>, instance: Option<String>, send:
     .map_err(s)?
 }
 
-#[tauri::command]
-fn open_folder(app: AppHandle, st: State<'_, AppState>, kind: String, id: Option<String>) -> Res<()> {
-    let path = match (kind.as_str(), id) {
-        ("instance", Some(id)) if safe_id(&id) => st.dirs.instance(&id),
-        ("logs", _) => support::log_dir(&st.dirs),
-        ("support", _) => st.dirs.root().join("support"),
-        ("rust-mods", _) => st.dirs.rust_mods(),
-        _ => st.dirs.root().to_path_buf(),
+/// Carpeta a abrir; una instancia debe existir en el catalogo o en disco (no se crean carpetas huerfanas para ids inexistentes ni se cae a la raiz con un id invalido).
+fn folder_path(dirs: &Dirs, kind: &str, id: Option<&str>) -> Res<std::path::PathBuf> {
+    let path = match (kind, id) {
+        ("instance", Some(id)) if safe_id(id) => {
+            let p = dirs.instance(id);
+            if !p.is_dir() && Instances::new(dirs).get(id).is_err() {
+                return Err(format!("la instancia '{id}' no existe"));
+            }
+            std::fs::create_dir_all(&p).map_err(s)?;
+            return Ok(p);
+        }
+        ("instance", _) => return Err("id de instancia inválido".into()),
+        ("logs", _) => support::log_dir(dirs),
+        ("support", _) => dirs.root().join("support"),
+        ("rust-mods", _) => dirs.rust_mods(),
+        _ => dirs.root().to_path_buf(),
     };
     std::fs::create_dir_all(&path).map_err(s)?;
+    Ok(path)
+}
+
+#[tauri::command]
+fn open_folder(app: AppHandle, st: State<'_, AppState>, kind: String, id: Option<String>) -> Res<()> {
+    let path = folder_path(&st.dirs, &kind, id.as_deref())?;
     app.opener().open_path(path.to_string_lossy().to_string(), None::<&str>).map_err(s)
 }
 
@@ -429,6 +531,7 @@ fn open_url(app: AppHandle, url: String) -> Res<()> {
     app.opener().open_url(url, None::<&str>).map_err(s)
 }
 
+mod horizon;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -461,10 +564,69 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            app_info, settings_get, settings_set, accounts_list, account_add_offline, account_remove, account_set_default,
-            msa_start, msa_cancel, instances_list, instance_save, instance_delete, versions_supported,
-            play, play_cancel, game_kill, logs_read, support_report, open_folder, open_url
+            app_info, settings_get, settings_set, accounts_list, account_add_offline, account_add_elyby, account_remove, account_set_default,
+            msa_start, msa_cancel, instances_list, memory_profile, instance_import_preview, instance_import, instance_save, instance_delete, versions_supported,
+            catalog_search, catalog_list, catalog_change, play, play_cancel, game_kill, logs_read, support_report, open_folder, open_url,
+            horizon::horizon_status, horizon::horizon_install, horizon::horizon_play, horizon::horizon_stop
         ])
         .run(tauri::generate_context!())
         .expect("error al ejecutar DrakeStar");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_path_no_crea_instancias_ni_cae_a_la_raiz() {
+        let tmp = std::env::temp_dir().join(format!("dsl-folder-{}", std::process::id()));
+        let dirs = Dirs::new(tmp.clone());
+        assert!(folder_path(&dirs, "instance", Some("fantasma")).is_err());
+        assert!(!dirs.instance("fantasma").exists());
+        assert!(folder_path(&dirs, "instance", Some("../x")).is_err());
+        assert!(folder_path(&dirs, "instance", None).is_err());
+        // Una instancia registrada en instances.json (aun antes del 1er JUGAR) crea y devuelve su carpeta:
+        assert_eq!(folder_path(&dirs, "instance", Some("drakescraft")).unwrap(), dirs.instance("drakescraft"));
+        assert!(dirs.instance("drakescraft").is_dir());
+        std::fs::create_dir_all(dirs.instance("t2")).unwrap();
+        assert_eq!(folder_path(&dirs, "instance", Some("t2")).unwrap(), dirs.instance("t2"));
+        assert!(folder_path(&dirs, "support", None).unwrap().is_dir());
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn game_log_and_game_dir_resolve_horizon_home_when_newer_or_only_present() {
+        let tmp = std::env::temp_dir().join(format!("dsl-hz-logs-{}", std::process::id()));
+        let dirs = Dirs::new(tmp.clone());
+        let id = "drakescraft";
+        let base = dirs.instance(id);
+        let hz_home = drakestar_mc::horizon::paths(&dirs, id).home;
+
+        // 1) Sin logs: apunta por defecto al directorio JVM de la instancia
+        assert_eq!(instance_game_dir(&dirs, id), base);
+        assert_eq!(game_log_path(&dirs, id), base.join("logs/launcher-session.log"));
+
+        // 2) Solo existe una sesion de Horizon en horizon-home/logs/
+        std::fs::create_dir_all(hz_home.join("logs")).unwrap();
+        let hz_session = hz_home.join("logs/launcher-session.log");
+        std::fs::write(&hz_session, "horizon native boot\n").unwrap();
+        assert_eq!(instance_game_dir(&dirs, id), hz_home);
+        assert_eq!(game_log_path(&dirs, id), hz_session);
+
+        // 3) Si luego corre una sesion JVM en instances/<id>/logs/, toma la mas reciente
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(base.join("logs")).unwrap();
+        let jvm_session = base.join("logs/launcher-session.log");
+        std::fs::write(&jvm_session, "jvm boot\n").unwrap();
+        assert_eq!(instance_game_dir(&dirs, id), base);
+        assert_eq!(game_log_path(&dirs, id), jvm_session);
+
+        // 4) Si vuelve a correr Horizon, vuelve a preferir horizon-home
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&hz_session, "horizon second run\n").unwrap();
+        assert_eq!(instance_game_dir(&dirs, id), hz_home);
+        assert_eq!(game_log_path(&dirs, id), hz_session);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
 }
