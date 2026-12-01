@@ -53,3 +53,10 @@ jobs:
         with: { name: ui-dist, path: ui/dist }
       - name: Workspace completo (incluye el glue de Tauri)
         run: cargo test --workspace
+      # release.yml only runs on tags: run the same build here, including beforeBuildCommand, from the repo root.
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: npm ci
+        working-directory: ui
+      - name: tauri build (no bundle, no signing)
+        run: ui/node_modules/.bin/tauri build --debug --no-bundle
