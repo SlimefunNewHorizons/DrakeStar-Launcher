@@ -137,6 +137,7 @@ pub fn presets() -> Vec<Instance> {
             id: "create-rust".into(),
             name: "Create en Rust (solitario)".into(),
             mc: "26.2".into(),
+            loader_version: None,
             loader: Loader::Fabric,
             target: Target::Local { port: 25571, lan: false },
             performance: true,
