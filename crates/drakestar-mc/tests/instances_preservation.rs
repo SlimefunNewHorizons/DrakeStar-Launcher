@@ -128,7 +128,7 @@ fn absent_catalog_creates_valid_presets() {
         serde_json::from_slice::<Vec<Instance>>(&fs::read(f.path()).unwrap())
             .unwrap()
             .len(),
-        3
+        4
     );
 }
 
