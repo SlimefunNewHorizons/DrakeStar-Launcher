@@ -86,6 +86,8 @@ pub fn prepare(d: &Dirs, inst: &Instance, account_id: &str, client_id: &str, sin
             if loader.is_empty() {
                 warnings.push(format!("Falta drakes-rust-loader-*.jar en {}: sin el Drakes Rust Loader el servidor te rechaza.", d.rust_mods().display()));
             }
+        } else {
+            server::unstage_client_rust_mods(&game_dir);
         }
         if inst.performance && !offline {
             let ok = mods::ensure_performance(&mods_dir, &inst.mc, &|l| sink.log(l));

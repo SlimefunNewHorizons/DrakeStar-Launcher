@@ -221,7 +221,11 @@ async fn instance_import(st: State<'_, AppState>, source: String) -> Res<Instanc
 #[tauri::command]
 fn instance_save(st: State<'_, AppState>, instance: Instance) -> Res<Instance> {
     if st.busy.load(Ordering::SeqCst) { return Err("Espera a que termine la operación o cierra el juego antes de editar instancias.".into()); }
-    Instances::new(&st.dirs).upsert(instance).map_err(s)
+    let saved = Instances::new(&st.dirs).upsert(instance).map_err(s)?;
+    if !saved.rust_mods {
+        drakestar_mc::server::unstage_client_rust_mods(&st.dirs.instance(&saved.id));
+    }
+    Ok(saved)
 }
 #[tauri::command]
 fn instance_delete(st: State<'_, AppState>, id: String) -> Res<()> {
