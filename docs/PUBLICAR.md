@@ -74,6 +74,16 @@ y la release publicada queda en `.../releases/tag/v0.7.3`.
 | Autoría del historial | 7 commits con autor `Claude <noreply@anthropic.com>` y trailers `Co-Authored-By` / `Claude-Session`. Si prefieres que figure otra autoría, reescribe el historial **antes** del primer push (`git rebase --root --exec 'git commit --amend --reset-author --no-edit'` con tu `user.name`/`user.email`) |
 | Capturas | 3 son de la app Tauri real (Xvfb), 10 del modo navegador con mock, etiquetadas |
 
+## Motor nativo Horizon incluido en los instaladores
+
+Los binarios de Horizon (modo DrakesRust) viajan dentro de los instaladores. La fuente de verdad es [`horizon-bundle.json`](../horizon-bundle.json): fija la fecha del nightly, el commit y el SHA-256 de cada plataforma.
+
+- Antes de compilar, `release.yml` ejecuta `node tools/fetch-horizon.mjs --platform <linux|windows|macos>` (`macos` baja arm64 y x86_64 porque la app es universal). El script comprueba primero si el archivo ya existe en `src-tauri/resources/horizon/` y coincide con el SHA-256; si no, lo baja del release espejo `DrgX89/DrakeStar-Launcher` tag `horizon-c666da0` (o del upstream oficial como respaldo) y solo lo acepta si el hash coincide. Los paquetes descargados están ignorados por git; `.gitkeep` mantiene la carpeta.
+- Tauri los empaqueta con `bundle.resources` en `$RESOURCE/horizon/`. En tiempo de ejecucion, `drakestar-mc` verifica el archivo local contra el SHA-256 fijado y lo extrae a `~/.local/share/net.drakes.drakestar/horizon/pkg`; si el recurso no existe (por ejemplo en desarrollo), baja el paquete del espejo fijado con el mismo hash.
+- Para actualizar Horizon: sube los paquetes nuevos a un release espejo propio, actualiza `commit`, `nightly`, `mirror` y los `sha256`/`file` de `horizon-bundle.json`, y prueba `node tools/fetch-horizon.mjs --platform all --out /tmp/horizon-check`. No cambies el espejo a un tag movil: usa un tag fijo con los archivos ya subidos.
+- `DRAKESTAR_HORIZON_URL` sigue siendo un override manual (base o URL directa con su `SHA256SUMS`) para pruebas; no se usa en el camino normal.
+- Licencia de Horizon: LGPL-3.0-or-later. Los paquetes incluyen `LICENSE`/`LICENSES`; los creditos y enlaces al codigo fuente estan en [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
 ## Publicar en el repositorio de la organización
 
 ```bash

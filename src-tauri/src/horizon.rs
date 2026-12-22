@@ -16,7 +16,13 @@ use drakestar_mc::Dirs;
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Carpeta `$RESOURCE/horizon` donde Tauri empaqueta el motor nativo.
+fn bundled_horizon_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().resolve("horizon", BaseDirectory::Resource).ok()
+}
 
 #[derive(Debug, Serialize)]
 pub struct HzStatus {
@@ -81,7 +87,8 @@ pub fn horizon_install(app: AppHandle, st: State<'_, AppState>) -> Result<(), St
     let sink = Sink { app: app.clone(), dirs: dirs.clone(), cancel: CancelFlag::default(), cur: Mutex::new((String::new(), String::new())) };
     sink.stage("horizon", "Descargando el cliente nativo");
     let hz = Hz { shared: horizon::shared_dir(&dirs), home: dirs.root().join("horizon-home"), game: dirs.root().join("horizon-home") };
-    let r = horizon::install(&hz).map_err(s);
+    let bundled = bundled_horizon_dir(&app);
+    let r = horizon::install_with_bundle(&hz, bundled.as_deref()).map_err(s);
     st.busy.store(false, Ordering::SeqCst);
     let _ = app.emit("progress", serde_json::json!({ "stage": "horizon", "text": "", "fraction": 1.0 }));
     r
@@ -121,9 +128,10 @@ pub fn horizon_play(app: AppHandle, st: State<'_, AppState>, instance_id: String
         emit("preparing", "Preparando el motor nativo (la primera vez tarda)".into());
         let sink = Sink { app: app.clone(), dirs: dirs.clone(), cancel: cancel.clone(), cur: Mutex::new((String::new(), String::new())) };
         let hz = horizon::paths(&dirs, &inst.id);
+        let bundled = bundled_horizon_dir(&app);
 
         if !hz.installed() {
-            if let Err(e) = horizon::install(&hz) {
+            if let Err(e) = horizon::install_with_bundle(&hz, bundled.as_deref()) {
                 support::app_log(&dirs, "ERROR", &format!("instalar Horizon: {e}"));
                 fail(e.to_string());
                 return;

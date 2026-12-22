@@ -10,6 +10,10 @@ src-tauri/gen/
 __pycache__/
 graphify-out/
 
+# paquetes binarios de Horizon descargados por tools/fetch-horizon.mjs
+src-tauri/resources/horizon/*
+!src-tauri/resources/horizon/.gitkeep
+
 # claves de firma del updater (NUNCA se versionan)
 *.key
 updater.key*
