@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "npm --prefix ui run dev",
     "build": "npm --prefix ui run build",
-    "bump-release": "node tools/bump-release.mjs"
+    "bump-release": "node tools/bump-release.mjs",
+    "fetch-horizon": "node tools/fetch-horizon.mjs"
   },
   "engines": {
     "node": ">=22"

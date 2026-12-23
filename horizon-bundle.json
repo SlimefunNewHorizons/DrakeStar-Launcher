@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "source": "https://github.com/horizon-rust/horizon",
+  "source_mirror": "https://gitlab.com/horizon-rust/horizon",
+  "nightly": "2026-12-20",
+  "commit": "c666da0ce8ba97d5542e9d321d40f9df10455e29",
+  "minecraft": "26.3",
+  "license": "LGPL-3.0-or-later",
+  "mirror": "https://github.com/SlimefunNewHorizons/DrakeStar-Launcher/releases/download/horizon-c666da0",
+  "packages": {
+    "linux-x86_64": {
+      "file": "horizon-linux-x86_64.tar.gz",
+      "sha256": "8c3bbbec807e5b5c3685436afee7d4112fdf83657eb3982ca9b8c0fe3a0d02bc"
+    },
+    "windows-x86_64": {
+      "file": "horizon-windows-x64.zip",
+      "sha256": "0bc9b6953a1de74ce973a91fd2e025158d3552fa7a0dfa10c295c5a40a8def4b"
+    },
+    "windows-aarch64": {
+      "file": "horizon-windows-arm64.zip",
+      "sha256": "6c008cc50e98e09abe6a3e083916980f7ced683bb504c58cd7a71362ca40c568"
+    },
+    "macos-aarch64": {
+      "file": "horizon-macos-arm64.zip",
+      "sha256": "c1825ee3fa867eff985dafb95c508014154940079ddd149786a1304d00b64a5f"
+    },
+    "macos-x86_64": {
+      "file": "horizon-macos-x64.zip",
+      "sha256": "3cc43b0c3438bef16d19392c5f5c2aa989c711e71021426a4351cd4c8a34170a"
+    }
+  }
+}

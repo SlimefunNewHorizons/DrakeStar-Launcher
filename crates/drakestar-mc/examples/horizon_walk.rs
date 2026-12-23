@@ -17,7 +17,7 @@ fn main() {
     let dirs = Dirs::new(PathBuf::from(&root));
     let hz = horizon::paths(&dirs, &id);
 
-    if !hz.installed() {
+    if hz.needs_install() {
         println!("== instalando binarios de Horizon");
         if let Err(e) = horizon::install(&hz) {
             eprintln!("ERROR install: {e}");

@@ -18,10 +18,13 @@ jobs:
         include:
           - platform: 'ubuntu-24.04'
             args: ''
+            horizon: 'linux'
           - platform: 'windows-latest'
             args: ''
+            horizon: 'windows'
           - platform: 'macos-latest'
             args: '--target universal-apple-darwin'
+            horizon: 'macos'
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -39,6 +42,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
+
+      - name: Empaquetar el motor nativo Horizon (verificado)
+        run: node tools/fetch-horizon.mjs --platform ${{ matrix.horizon }}
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -78,7 +84,7 @@ jobs:
             - **Diagnostico** que reune fallo, etapa, instancia y salida del juego, con vuelta a Jugar, cuentas o edicion.
             - **Fused embebido** (slimefun-solo): el servidor 26.x corre dentro del cliente cuando Fused trae el host Bukkit; si no, servidor local como siempre.
             - **Selector local/LAN** y puerto para el servidor local.
-            - **El motor nativo (Horizon/DrakesRust) ya funciona en Windows** (x64 y arm64), ademas de Linux y macOS.
+            - **El motor nativo (Horizon/DrakesRust) ya funciona en Windows** (x64 y arm64), ademas de Linux y macOS. Sus binarios van incluidos y verificados dentro del instalador, asi que no depende de que el repositorio de Horizon siga disponible.
 
             Notas completas y versiones anteriores: [CHANGELOG.md](https://github.com/SlimefunNewHorizons/DrakeStar-Launcher/blob/${{ github.ref_name }}/CHANGELOG.md).
 

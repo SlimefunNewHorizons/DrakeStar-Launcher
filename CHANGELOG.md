@@ -1,5 +1,12 @@
 # Cambios
 
+## Sin publicar — motor nativo Horizon incluido en los instaladores
+
+**Arreglado**
+- **El motor instalado se mantiene al día y verificado**: se guarda el SHA-256 de su paquete y se reinstala si no es el fijado; el anterior solo se borra cuando el nuevo quedó en su sitio. Un paquete dañado o alterado se rechaza, igual que uno con enlaces.
+- **El motor nativo (Horizon/DrakesRust) viaja dentro del instalador**: los paquetes oficiales de Horizon quedan fijados en `horizon-bundle.json` (nightly 2026-12-20, commit `c666da0`) con su SHA-256 y se empaquetan como recursos de Tauri. Al instalar se verifica el archivo local y se extrae sin depender de la red; si faltara, se baja del espejo propio fijado y, como último recurso, del upstream, siempre verificando el mismo SHA-256. Ante una caída o mudanza de `horizon-rust/horizon` el botón **Motor nativo** sigue funcionando.
+- Los instaladores incluyen los binarios de Linux x86_64, Windows x64 y macOS universal (arm64 + x86_64), con `LICENSE`/`LICENSES` de Horizon para cumplir LGPL-3.0. `tools/fetch-horizon.mjs` los descarga y verifica durante `release.yml`; `DRAKESTAR_HORIZON_URL` sigue disponible para pruebas manuales.
+
 ## 0.7.2 — Catálogo Modrinth, Ely.by, Fused embebido y motor nativo en Windows (2026-11-27)
 
 **Nuevo**
