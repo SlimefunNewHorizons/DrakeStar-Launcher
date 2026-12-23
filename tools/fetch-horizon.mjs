@@ -3,7 +3,7 @@
 // horizon-bundle.json dentro de src-tauri/resources/horizon/ para que Tauri
 // los empaquete en los instaladores.
 //
-// Los paquetes se bajan del espejo propio (GitHub release del fork) con
+// Los paquetes se bajan del espejo propio (GitHub release de este repositorio) con
 // SHA-256 fijado; si el espejo no responde se intenta el upstream oficial,
 // pero el hash tiene que coincidir igual. Nunca se acepta un archivo sin
 // verificar.

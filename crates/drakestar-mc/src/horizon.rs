@@ -102,6 +102,39 @@ impl Hz {
     pub fn installed(&self) -> bool {
         self.client().is_file() && self.prepare().is_file()
     }
+    /// SHA-256 del paquete del que salió el motor instalado (lo escribe
+    /// `install_archive`). Falta en instalaciones de launchers anteriores.
+    fn installed_sha256(&self) -> Option<String> {
+        std::fs::read_to_string(self.pkg().join(SHA_MARKER)).ok().map(|s| s.trim().to_string())
+    }
+    /// ¿Hay que instalar? Sí cuando falta el motor o cuando el instalado no es
+    /// el paquete fijado. Con el override manual se respeta lo que ya haya.
+    pub fn needs_install(&self) -> bool {
+        if !self.installed() {
+            return true;
+        }
+        if override_url().is_some() {
+            return false;
+        }
+        match bundle_package() {
+            Ok(p) => !self.has_package(&p.sha256),
+            Err(_) => false,
+        }
+    }
+    fn has_package(&self, sha256: &str) -> bool {
+        self.installed_sha256().is_some_and(|s| s.eq_ignore_ascii_case(sha256))
+    }
+}
+
+/// Archivo dentro de `pkg/` con el SHA-256 del paquete instalado.
+const SHA_MARKER: &str = ".drakestar-package-sha256";
+
+/// Upstream oficial, solo como respaldo del espejo: es un tag móvil, así que
+/// en cuanto publiquen otro nightly el SHA-256 fijado lo rechazará.
+const UPSTREAM: &str = "https://github.com/horizon-rust/horizon/releases/download/nightly";
+
+fn override_url() -> Option<String> {
+    std::env::var("DRAKESTAR_HORIZON_URL").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 // ---------- descarga ----------
@@ -220,8 +253,8 @@ pub fn sha_in_sums(sums: &str, name: &str) -> Option<String> {
 ///
 /// Primero busca el archivo empaquetado dentro del launcher (`bundle_dir`,
 /// el `$RESOURCE/horizon` de Tauri) y lo verifica contra el SHA-256 fijado en
-/// `horizon-bundle.json`. Si no está, baja el paquete del espejo propio con
-/// ese mismo hash. `DRAKESTAR_HORIZON_URL` sigue funcionando como override
+/// `horizon-bundle.json`. Si no está o está dañado, baja el paquete del espejo
+/// propio y, si falla, del upstream, siempre con ese mismo hash. `DRAKESTAR_HORIZON_URL` sigue funcionando como override
 /// manual (base o URL directa de un espejo que publique `SHA256SUMS`).
 ///
 /// La extracción es en proceso (crates `tar`/`flate2`/`zip`), no con un `tar`
@@ -234,9 +267,8 @@ pub fn install(hz: &Hz) -> McResult<()> {
 }
 
 pub fn install_with_bundle(hz: &Hz, bundle_dir: Option<&Path>) -> McResult<()> {
-    let override_url = std::env::var("DRAKESTAR_HORIZON_URL").ok();
-    if let Some(raw) = override_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let url = package_url_with(Some(raw))?;
+    if let Some(raw) = override_url() {
+        let url = package_url_with(Some(&raw))?;
         return install_from(hz, &url);
     }
 
@@ -244,19 +276,37 @@ pub fn install_with_bundle(hz: &Hz, bundle_dir: Option<&Path>) -> McResult<()> {
     let expected_sha = package.sha256.to_ascii_lowercase();
     if let Some(dir) = bundle_dir {
         let archive = dir.join(&package.file);
-        if archive.is_file() {
-            return install_bundle_archive(hz, &archive, &expected_sha);
+        // un recurso dañado o alterado no se usa: se intenta la descarga
+        if archive.is_file() && install_bundle_archive(hz, &archive, &expected_sha).is_ok() {
+            return Ok(());
         }
     }
 
-    let url = package_url()?;
+    let urls = [package_url()?, format!("{UPSTREAM}/{}", package.file)];
+    install_pinned(hz, &urls, &package.file, &expected_sha)
+}
+
+/// Prueba las URL en orden e instala la primera que entregue el paquete con el
+/// SHA-256 fijado. Si fallan todas, devuelve el error de la primera (el espejo).
+fn install_pinned(hz: &Hz, urls: &[String], file: &str, sha256: &str) -> McResult<()> {
     std::fs::create_dir_all(&hz.shared)?;
-    let tmp = hz.shared.join(&package.file);
+    let tmp = hz.shared.join(file);
+    let mut first_error = None;
+    for url in urls {
+        let _ = std::fs::remove_file(&tmp);
+        match download_verified(url, &tmp, sha256, None, |_| {}) {
+            Ok(_) => {
+                let r = install_archive(hz, &tmp, sha256, true);
+                let _ = std::fs::remove_file(&tmp);
+                return r;
+            }
+            Err(e) => {
+                first_error.get_or_insert(map_404(e.into(), url, hz));
+            }
+        }
+    }
     let _ = std::fs::remove_file(&tmp);
-    download_verified(&url, &tmp, &expected_sha, None, |_| {}).map_err(|e| map_404(e.into(), &url, hz))?;
-    let r = install_archive(hz, &tmp, true);
-    let _ = std::fs::remove_file(&tmp);
-    r
+    Err(first_error.unwrap_or_else(|| McError::Invalid("Horizon sin origen de descarga".into())))
 }
 
 /// Verifica un archivo empaquetado contra el SHA-256 fijado y lo extrae. El
@@ -268,7 +318,7 @@ fn install_bundle_archive(hz: &Hz, archive: &Path, expected_sha: &str) -> McResu
             "el paquete de Horizon empaquetado no coincide con el SHA-256 fijado ({got} != {expected_sha})"
         )));
     }
-    install_archive(hz, archive, false)
+    install_archive(hz, archive, expected_sha, false)
 }
 
 fn map_404(err: McError, url: &str, hz: &Hz) -> McError {
@@ -290,7 +340,7 @@ pub fn install_from(hz: &Hz, url: &str) -> McResult<()> {
     let tmp = hz.shared.join(name);
     let _ = std::fs::remove_file(&tmp); // si quedo uno a medias de un intento fallido
     let _n = download_verified(url, &tmp, &sha, None, |_| {}).map_err(|e| map_404(e.into(), url, hz))?;
-    let r = install_archive(hz, &tmp, true);
+    let r = install_archive(hz, &tmp, &sha, true);
     let _ = std::fs::remove_file(&tmp);
     r
 }
@@ -298,7 +348,8 @@ pub fn install_from(hz: &Hz, url: &str) -> McResult<()> {
 /// Extrae el archivo a `pkg/` de forma atómica (staging y rename). Si la
 /// extracción falla y `remove_on_error` es true, borra el archivo (temporal
 /// de red); el paquete empaquetado en los recursos del launcher no se toca.
-fn install_archive(hz: &Hz, archive: &Path, remove_on_error: bool) -> McResult<()> {
+/// El motor anterior solo se borra cuando el nuevo ya quedó en su sitio.
+fn install_archive(hz: &Hz, archive: &Path, sha256: &str, remove_on_error: bool) -> McResult<()> {
     let staging = hz.shared.join("pkg.nueva");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
@@ -322,8 +373,24 @@ fn install_archive(hz: &Hz, archive: &Path, remove_on_error: bool) -> McResult<(
         cleanup(&staging);
         return Err(McError::NotFound("el paquete de Horizon no trae los binarios".into()));
     }
-    let _ = std::fs::remove_dir_all(hz.pkg());
-    std::fs::rename(&staging, hz.pkg())?;
+    if let Err(e) = std::fs::write(staging.join(SHA_MARKER), sha256) {
+        cleanup(&staging);
+        return Err(e.into());
+    }
+    let previous = hz.shared.join("pkg.anterior");
+    let _ = std::fs::remove_dir_all(&previous);
+    if hz.pkg().exists() {
+        if let Err(e) = std::fs::rename(hz.pkg(), &previous) {
+            cleanup(&staging);
+            return Err(e.into());
+        }
+    }
+    if let Err(e) = std::fs::rename(&staging, hz.pkg()) {
+        let _ = std::fs::rename(&previous, hz.pkg());
+        cleanup(&staging);
+        return Err(e.into());
+    }
+    let _ = std::fs::remove_dir_all(&previous);
     Ok(())
 }
 
@@ -382,6 +449,12 @@ fn extract_targz(archive: &Path, out: &Path) -> McResult<()> {
     for entry in t.entries().map_err(|e| McError::Io(std::io::Error::other(e.to_string())))? {
         let mut e = entry.map_err(|e| McError::Io(std::io::Error::other(e.to_string())))?;
         let Some(rel) = sanitized_rel(&e.path().map_err(|e| McError::Io(e))?) else { continue };
+        // los paquetes solo traen archivos y carpetas: un enlace podría
+        // redirigir la escritura de una entrada posterior fuera del destino
+        let kind = e.header().entry_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(McError::Invalid(format!("el paquete de Horizon trae una entrada no permitida: {}", rel.display())));
+        }
         // `unpack` crea directorios, escribe el archivo y (con
         // `preserve_permissions`) deja el modo tal como viene en el tar
         e.unpack(out.join(rel)).map_err(|e| McError::Io(e))?;
@@ -890,6 +963,76 @@ mod tests {
         assert_eq!(std::fs::read(hz.client()).unwrap(), b"cliente");
         assert_eq!(std::fs::read(hz.prepare()).unwrap(), b"preparar");
         assert!(archive.is_file(), "el archivo empaquetado sigue en recursos");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un motor sin marca (launcher anterior) o de otro paquete se reinstala;
+    /// el que ya coincide con el fijado, no.
+    #[test]
+    fn el_motor_instalado_se_compara_con_el_paquete_fijado() {
+        let dir = std::env::temp_dir().join(format!("hz-marca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hz = Hz { shared: dir.clone(), home: dir.join("home"), game: dir.join("game") };
+        assert!(hz.needs_install(), "sin motor hay que instalar");
+        std::fs::create_dir_all(hz.pkg()).unwrap();
+        std::fs::write(hz.client(), b"viejo").unwrap();
+        std::fs::write(hz.prepare(), b"viejo").unwrap();
+        let fijado = bundle_package().unwrap().sha256;
+        assert!(hz.installed() && hz.needs_install(), "sin marca se reinstala");
+        std::fs::write(hz.pkg().join(SHA_MARKER), "0".repeat(64)).unwrap();
+        assert!(hz.needs_install(), "otro paquete se reinstala");
+        std::fs::write(hz.pkg().join(SHA_MARKER), fijado).unwrap();
+        assert!(!hz.needs_install());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Si el primer origen entrega algo distinto se rechaza y se usa el
+    /// siguiente; si ninguno sirve, el motor anterior queda intacto.
+    #[test]
+    fn install_pinned_rechaza_un_origen_alterado_y_conserva_el_motor_anterior() {
+        let dir = std::env::temp_dir().join(format!("hz-origen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("horizon-linux-x86_64.tar.gz");
+        targz_de_prueba(&archive);
+        let sha = drakestar_net::sha256_file(&archive).unwrap();
+        let good = std::fs::read(&archive).unwrap();
+        let hz = Hz { shared: dir.join("shared"), home: dir.join("home"), game: dir.join("game") };
+        std::fs::create_dir_all(hz.pkg()).unwrap();
+        std::fs::write(hz.client(), b"viejo").unwrap();
+        std::fs::write(hz.prepare(), b"viejo").unwrap();
+
+        let (port, handle) = spawn_mock_http(vec![("/malo.tar.gz", b"alterado".to_vec())]);
+        let malo = format!("http://127.0.0.1:{port}/malo.tar.gz");
+        assert!(install_pinned(&hz, &[malo], "p.tar.gz", &sha).is_err());
+        let _ = handle.join();
+        assert_eq!(std::fs::read(hz.client()).unwrap(), b"viejo");
+
+        let (port, handle) = spawn_mock_http(vec![("/malo.tar.gz", b"alterado".to_vec()), ("/bueno.tar.gz", good)]);
+        let urls = [format!("http://127.0.0.1:{port}/malo.tar.gz"), format!("http://127.0.0.1:{port}/bueno.tar.gz")];
+        install_pinned(&hz, &urls, "p.tar.gz", &sha).unwrap();
+        let _ = handle.join();
+        assert_eq!(std::fs::read(hz.client()).unwrap(), b"cliente");
+        assert!(hz.has_package(&sha));
+        assert!(!hz.shared.join("pkg.anterior").exists() && !hz.shared.join("p.tar.gz").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn el_tar_con_enlaces_se_rechaza() {
+        let dir = std::env::temp_dir().join(format!("hz-enlace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let path = dir.join("p.tar.gz");
+        let enc = flate2::write::GzEncoder::new(std::fs::File::create(&path).unwrap(), flate2::Compression::default());
+        let mut b = tar::Builder::new(enc);
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        b.append_link(&mut h, "horizon-linux-x86_64/nested", "../../fuera").unwrap();
+        b.into_inner().unwrap().finish().unwrap();
+        assert!(matches!(extract_package(&path, &dir.join("out")), Err(McError::Invalid(_))));
+        assert!(std::fs::symlink_metadata(dir.join("out/nested")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

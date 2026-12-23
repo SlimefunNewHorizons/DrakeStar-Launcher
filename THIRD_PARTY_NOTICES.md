@@ -22,7 +22,7 @@
 - Versión fijada: nightly 2026-12-20, commit `c666da0ce8ba97d5542e9d321d40f9df10455e29` (`horizon-bundle.json`).
 - Licencia: GNU Lesser General Public License v3.0 o posterior (LGPL-3.0-or-later). El texto completo y los avisos se distribuyen sin modificar dentro de cada paquete (`LICENSE` y `LICENSES/`).
 - Los paquetes oficiales por plataforma se descargan sin modificar, se verifican contra el SHA-256 fijado en `horizon-bundle.json` y se incluyen como recursos de los instaladores de DrakeStar. El launcher los extrae y ejecuta como proceso aparte; no enlaza ni modifica Horizon.
-- Copia espejo de los paquetes: https://github.com/DrgX89/DrakeStar-Launcher/releases/tag/horizon-c666da0
+- Copia espejo de los paquetes y del código fuente del mismo commit (`horizon-source.tar.gz`): https://github.com/SlimefunNewHorizons/DrakeStar-Launcher/releases/tag/horizon-c666da0
 - `tools/fetch-horizon.mjs` descarga y verifica los paquetes al compilar (también desde el upstream oficial si el espejo no está disponible); nunca acepta un archivo cuyo SHA-256 no coincida.
 
 ## Contenido del catálogo Modrinth

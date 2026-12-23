@@ -130,11 +130,14 @@ pub fn horizon_play(app: AppHandle, st: State<'_, AppState>, instance_id: String
         let hz = horizon::paths(&dirs, &inst.id);
         let bundled = bundled_horizon_dir(&app);
 
-        if !hz.installed() {
+        if hz.needs_install() {
             if let Err(e) = horizon::install_with_bundle(&hz, bundled.as_deref()) {
                 support::app_log(&dirs, "ERROR", &format!("instalar Horizon: {e}"));
-                fail(e.to_string());
-                return;
+                // si solo fallo la actualizacion, se juega con el motor que ya estaba
+                if !hz.installed() {
+                    fail(e.to_string());
+                    return;
+                }
             }
         }
         let inputs = match horizon::ensure_inputs(&hz, &dirs, horizon::MC_NATIVE, &sink) {

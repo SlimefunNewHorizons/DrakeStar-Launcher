@@ -6,7 +6,7 @@
   "commit": "c666da0ce8ba97d5542e9d321d40f9df10455e29",
   "minecraft": "26.3",
   "license": "LGPL-3.0-or-later",
-  "mirror": "https://github.com/DrgX89/DrakeStar-Launcher/releases/download/horizon-c666da0",
+  "mirror": "https://github.com/SlimefunNewHorizons/DrakeStar-Launcher/releases/download/horizon-c666da0",
   "packages": {
     "linux-x86_64": {
       "file": "horizon-linux-x86_64.tar.gz",

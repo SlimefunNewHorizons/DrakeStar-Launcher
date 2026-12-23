@@ -226,8 +226,13 @@ pub fn download_verified(
     if Hash::parse(expected_sha256).is_none() {
         return Err(NetError::BadSha(expected_sha256.into()));
     }
-    let resp = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(60))
+    // limite por inactividad, no total: un paquete grande con internet lento
+    // tarda mas de un minuto y no por eso esta colgado
+    let resp = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(30))
+        .timeout_read(std::time::Duration::from_secs(60))
+        .build()
+        .get(url)
         .call()
         .map_err(|e| NetError::Http(e.to_string()))?;
     store_verified(resp.into_reader(), dest, expected_sha256, expected_size, progress)
